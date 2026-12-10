@@ -1,11 +1,12 @@
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
+
 from database.dependencies import get_db
-from utils.auth import get_current_user
-from schemas.team import TeamCreate, MemberAdd
 from schemas.comment import CommentCreate
+from schemas.team import MemberAdd, TeamCreate
 from services.collaboration_service import CollaborationService
-from routes.ws import manager
+from utils.auth import get_current_user
+
 
 class CollaborationController:
     def __init__(self):
@@ -20,41 +21,30 @@ class CollaborationController:
     def _get_service(self, db: Session) -> CollaborationService:
         return CollaborationService(db)
 
-    def create_team(self, team: TeamCreate, db: Session = Depends(get_db), current_user = Depends(get_current_user)):
-        service = self._get_service(db)
-        return service.create_team(current_user["user_id"], team.name)
+    def create_team(self, team: TeamCreate, db: Session = Depends(get_db), current_user: dict = Depends(get_current_user)):
+        return self._get_service(db).create_team(current_user["user_id"], team.name)
 
-    def get_my_team(self, db: Session = Depends(get_db), current_user = Depends(get_current_user)):
-        service = self._get_service(db)
-        return service.get_my_team(current_user["user_id"])
+    def get_my_team(self, db: Session = Depends(get_db), current_user: dict = Depends(get_current_user)):
+        return self._get_service(db).get_my_team(current_user["user_id"])
 
-    def get_members(self, team_id: int, db: Session = Depends(get_db), current_user = Depends(get_current_user)):
-        service = self._get_service(db)
-        return service.get_members(team_id)
+    def get_members(self, team_id: int, db: Session = Depends(get_db), current_user: dict = Depends(get_current_user)):
+        return self._get_service(db).get_members(team_id, current_user["user_id"])
 
-    def add_member(self, team_id: int, member: MemberAdd, db: Session = Depends(get_db), current_user = Depends(get_current_user)):
-        service = self._get_service(db)
-        service.add_member(team_id, member.email, member.role)
+    def add_member(self, team_id: int, member: MemberAdd, db: Session = Depends(get_db), current_user: dict = Depends(get_current_user)):
+        self._get_service(db).add_member(team_id, current_user["user_id"], member.email)
         return {"message": "Member added to team"}
 
-    async def add_comment(self, task_id: int, comment: CommentCreate, db: Session = Depends(get_db), current_user = Depends(get_current_user)):
-        service = self._get_service(db)
-        new_comment = service.add_comment(task_id, current_user["user_id"], current_user.get("sub", ""), comment.content)
-        await manager.broadcast({
-            "type": "new_comment",
-            "task_id": task_id,
-            "comment": {
-                "id": new_comment.id,
-                "username": new_comment.username,
-                "content": new_comment.content,
-                "created_at": new_comment.created_at.isoformat()
-            }
-        })
-        return new_comment
+    def add_comment(self, task_id: int, comment: CommentCreate, db: Session = Depends(get_db), current_user: dict = Depends(get_current_user)):
+        return self._get_service(db).add_comment(
+            task_id,
+            current_user["user_id"],
+            current_user.get("sub", ""),
+            comment.content,
+        )
 
-    def get_comments(self, task_id: int, db: Session = Depends(get_db), current_user = Depends(get_current_user)):
-        service = self._get_service(db)
-        return service.get_comments(task_id)
+    def get_comments(self, task_id: int, db: Session = Depends(get_db), current_user: dict = Depends(get_current_user)):
+        return self._get_service(db).get_comments(task_id, current_user["user_id"])
+
 
 collaboration_controller = CollaborationController()
 router = collaboration_controller.router

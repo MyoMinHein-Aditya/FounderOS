@@ -1,13 +1,13 @@
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
+
 from database.db import SessionLocal
+from models import investment, startup, users
 from utils.auth import get_current_user
-import models.users
-import models.startup
-import models.investment
-from pydantic import BaseModel
 
 router = APIRouter(prefix="/investor")
+
 
 def get_db():
     db = SessionLocal()
@@ -16,52 +16,71 @@ def get_db():
     finally:
         db.close()
 
+
 class InvestmentRequest(BaseModel):
     startup_id: int
-    amount: float
+    amount: float = Field(gt=0)
+
+
+def require_investor(current_user: dict) -> int:
+    if current_user.get("role") != "investor":
+        raise HTTPException(status_code=403, detail="Only investors can access this feature")
+    return int(current_user["user_id"])
+
 
 @router.get("/founders")
-def get_founders(db: Session = Depends(get_db), current_user = Depends(get_current_user)):
-    if current_user.role != "investor":
-        raise HTTPException(status_code=403, detail="Only investors can access this data")
-
-    founders = db.query(models.users.User).filter(models.users.User.role == "founder").all()
+def get_founders(
+    db: Session = Depends(get_db),
+    current_user: dict = Depends(get_current_user),
+):
+    require_investor(current_user)
+    founders = db.query(users.User).filter(users.User.role == "founder").all()
     results = []
-    
+
     for founder in founders:
-        startup = db.query(models.startup.Startup).filter(models.startup.Startup.owner_id == founder.id).first()
-        if startup:
+        founder_startups = db.query(startup.Startup).filter(
+            startup.Startup.owner_id == founder.id
+        ).all()
+        for founder_startup in founder_startups:
             results.append({
                 "founder_id": founder.id,
                 "founder_name": founder.name,
-                "startup_id": startup.id,
-                "startup_name": startup.name,
-                "startup_description": startup.description,
-                "startup_stage": startup.stage,
-                "startup_industry": startup.industry,
-                "revenue": startup.revenue,
-                "stats": startup.stats
+                "startup_id": founder_startup.id,
+                "startup_name": founder_startup.name,
+                "startup_description": founder_startup.description,
+                "startup_stage": founder_startup.stage,
+                "startup_industry": founder_startup.industry,
+                "revenue": founder_startup.revenue,
+                "stats": founder_startup.stats,
             })
-            
+
     return {"data": results}
 
+
 @router.post("/invest")
-def make_investment(request: InvestmentRequest, db: Session = Depends(get_db), current_user = Depends(get_current_user)):
-    if current_user.role != "investor":
-        raise HTTPException(status_code=403, detail="Only investors can make investments")
-        
-    startup = db.query(models.startup.Startup).filter(models.startup.Startup.id == request.startup_id).first()
-    if not startup:
+def make_investment(
+    request: InvestmentRequest,
+    db: Session = Depends(get_db),
+    current_user: dict = Depends(get_current_user),
+):
+    investor_id = require_investor(current_user)
+    target_startup = db.query(startup.Startup).filter(
+        startup.Startup.id == request.startup_id
+    ).first()
+    if not target_startup:
         raise HTTPException(status_code=404, detail="Startup not found")
-        
-    new_investment = models.investment.Investment(
-        investor_id=current_user.id,
-        startup_id=startup.id,
-        amount=request.amount
+
+    new_investment = investment.Investment(
+        investor_id=investor_id,
+        startup_id=target_startup.id,
+        amount=request.amount,
     )
-    
     db.add(new_investment)
     db.commit()
     db.refresh(new_investment)
-    
-    return {"status": "success", "message": "Investment recorded successfully", "data": {"id": new_investment.id, "amount": new_investment.amount}}
+
+    return {
+        "status": "success",
+        "message": "Investment recorded successfully",
+        "data": {"id": new_investment.id, "amount": new_investment.amount},
+    }
