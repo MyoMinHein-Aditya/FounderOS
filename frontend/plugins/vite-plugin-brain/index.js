@@ -15,6 +15,7 @@ export default function founderBrainPlugin(options = {}) {
 
     return {
         name: 'vite-plugin-founder-brain',
+        apply: 'serve', // dev only: the graph describes source layout and must never ship
         
         resolveId(id) {
             if (id === virtualModuleId) {

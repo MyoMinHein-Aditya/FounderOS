@@ -1,12 +1,11 @@
-from sqlalchemy import Column, Integer, String, DateTime
-from database.base import Base
-from datetime import datetime
+from sqlalchemy import Column, Integer, String
+from database.base import Base, UTCDateTime, utcnow
 
 class Comment(Base):
     __tablename__ = "comments"
     id = Column(Integer, primary_key=True)
-    task_id = Column(Integer)
+    task_id = Column(Integer, index=True)
     user_id = Column(Integer)
     username = Column(String)
     content = Column(String)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(UTCDateTime, default=utcnow)

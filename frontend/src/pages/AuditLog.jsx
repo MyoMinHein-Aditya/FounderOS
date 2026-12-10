@@ -1,59 +1,120 @@
-import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import api from "../api/axios";
-import Navbar from "../components/Navbar";
+import PageHeader from "../components/PageHeader";
+import Pagination from "../components/Pagination";
+import { Empty, ErrorNotice, Spinner } from "../components/States";
+import { dateTime } from "../utils/format";
 
-function AuditLog() {
-    const { data: logs, isLoading, error } = useQuery({
-        queryKey: ["auditLogs"],
-        queryFn: async () => {
-            const res = await api.get("/audit/my_logs");
-            return res.data;
-        },
-    });
+const PAGE_SIZE = 20;
 
-    return (
-        <div className="min-h-screen bg-background text-foreground flex">
-            <Navbar />
-            <main className="flex-1 min-w-0 pt-24 px-6 md:px-8 lg:px-12 max-w-7xl mx-auto w-full pb-12">
-                <header className="mb-10">
-                    <h1 className="text-3xl md:text-4xl font-extrabold tracking-tight mb-2 font-heading">
-                        Audit Trail
-                    </h1>
-                    <p className="text-muted-foreground text-sm md:text-base font-medium">
-                        View a timeline of your activities and changes within the workspace.
-                    </p>
-                </header>
+// Mirrors the codes the backend services record.
+const ACTIONS = [
+  "REGISTER", "LOGIN", "LOGIN_FAILED",
+  "CREATE_STARTUP", "UPDATE_STARTUP", "PUBLISH_STARTUP", "UNPUBLISH_STARTUP",
+  "CREATE_GOAL", "UPDATE_GOAL", "COMPLETE_GOAL",
+  "CREATE_TASK", "COMPLETE_TASK", "GENERATE_TASKS",
+  "CREATE_NOTE", "UPDATE_NOTE", "PIN_NOTE", "UNPIN_NOTE", "DELETE_NOTE",
+  "SAVE_DOCUMENT", "CREATE_EVENT", "DELETE_EVENT",
+  "CREATE_LEAD", "UPDATE_LEAD_STAGE", "DELETE_LEAD",
+  "CREATE_TEAM", "ADD_TEAM_MEMBER", "LEAVE_TEAM", "ADD_COMMENT",
+  "ADD_WATCHLIST", "REMOVE_WATCHLIST",
+  "CREATE_INVESTMENT_REQUEST", "ACCEPT_INVESTMENT_REQUEST", "DECLINE_INVESTMENT_REQUEST"
+];
+const RESOURCE_TYPES = ["User", "Startup", "Goal", "Task", "Note", "Document", "CalendarEvent", "CRMLead", "Team", "InvestmentRequest"];
 
-                {error && (
-                    <div className="minimal-card p-6 mb-8 border-destructive bg-destructive/10">
-                        <p className="text-sm font-semibold text-destructive">Failed to load audit logs.</p>
-                    </div>
-                )}
-
-                {isLoading ? (
-                    <div className="text-center p-8">Loading logs...</div>
-                ) : (
-                    <div className="flex flex-col gap-4">
-                        {logs && logs.length > 0 ? (
-                            logs.map((log) => (
-                                <div key={log.id} className="p-4 bg-muted rounded-lg border border-border text-sm flex justify-between items-center">
-                                    <div>
-                                        <p className="font-semibold text-foreground">{log.action}</p>
-                                        <p className="text-xs text-muted-foreground">Resource: {log.resource_type} (ID: {log.resource_id})</p>
-                                    </div>
-                                    <span className="text-xs text-muted-foreground">
-                                        {new Date(log.timestamp).toLocaleString()}
-                                    </span>
-                                </div>
-                            ))
-                        ) : (
-                            <p className="text-muted-foreground text-sm py-4 text-center">No activity found.</p>
-                        )}
-                    </div>
-                )}
-            </main>
-        </div>
-    );
+export function readableAction(action = "") {
+  const words = action.replace(/[._-]+/g, " ").trim().toLowerCase();
+  return words ? words[0].toUpperCase() + words.slice(1) : "Activity";
 }
 
-export default AuditLog;
+function Metadata({ data }) {
+  if (!data || typeof data !== "object" || Object.keys(data).length === 0) return null;
+  return (
+    <details className="mt-2">
+      <summary className="cursor-pointer text-xs font-semibold text-accent-strong">Details</summary>
+      <dl className="mt-2 grid grid-cols-1 sm:grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
+        {Object.entries(data).map(([key, value]) => (
+          <div key={key} className="contents">
+            <dt className="font-semibold text-muted-foreground">{key.replace(/_/g, " ")}</dt>
+            <dd className="break-all">{typeof value === "object" && value !== null ? JSON.stringify(value) : String(value)}</dd>
+          </div>
+        ))}
+      </dl>
+    </details>
+  );
+}
+
+export default function AuditLog() {
+  const [action, setAction] = useState("");
+  const [resourceType, setResourceType] = useState("");
+  const [page, setPage] = useState(1);
+
+  const fetchPage = async (n) => {
+    const params = { page: n, limit: PAGE_SIZE, action: action || undefined, resource_type: resourceType || undefined };
+    return (await api.get("/audit/my_logs", { params })).data;
+  };
+
+  const { data: logs = [], isLoading, error, refetch } = useQuery({
+    queryKey: ["auditLogs", action, resourceType, page],
+    queryFn: () => fetchPage(page),
+    placeholderData: keepPreviousData
+  });
+
+  // The API returns a plain list, so a full page is followed by a look at the next one.
+  const { data: nextPage = [] } = useQuery({
+    queryKey: ["auditLogs", action, resourceType, page + 1],
+    queryFn: () => fetchPage(page + 1),
+    enabled: logs.length === PAGE_SIZE
+  });
+
+  const filtered = action || resourceType;
+
+  return (
+    <>
+      <PageHeader title="Audit Trail" description="A record of your account's activity, newest first." />
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-6 max-w-xl">
+        <label className="field">
+          Action
+          <select className="minimal-input" value={action} onChange={(e) => { setAction(e.target.value); setPage(1); }}>
+            <option value="">All actions</option>
+            {ACTIONS.map((a) => <option key={a} value={a}>{readableAction(a)}</option>)}
+          </select>
+        </label>
+        <label className="field">
+          Resource type
+          <select className="minimal-input" value={resourceType} onChange={(e) => { setResourceType(e.target.value); setPage(1); }}>
+            <option value="">All resources</option>
+            {RESOURCE_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+          </select>
+        </label>
+      </div>
+
+      {error ? (
+        <ErrorNotice error={error} onRetry={refetch} />
+      ) : isLoading ? (
+        <Spinner label="Loading activity..." />
+      ) : logs.length === 0 ? (
+        <Empty title="No activity found">{filtered && <p>Try clearing the filters.</p>}</Empty>
+      ) : (
+        <ol className="minimal-card divide-y divide-border">
+          {logs.map((log) => (
+            <li key={log.id} className="p-4 text-sm">
+              <div className="flex flex-col sm:flex-row sm:justify-between gap-1">
+                <div className="min-w-0">
+                  <p className="font-semibold">{readableAction(log.action)}</p>
+                  <p className="text-xs text-muted-foreground">{log.resource_type} #{log.resource_id}</p>
+                </div>
+                <time className="text-xs text-muted-foreground shrink-0">{dateTime(log.timestamp)}</time>
+              </div>
+              <Metadata data={log.metadata} />
+            </li>
+          ))}
+        </ol>
+      )}
+
+      <Pagination currentPage={page} hasNext={logs.length === PAGE_SIZE && nextPage.length > 0} onPageChange={setPage} />
+    </>
+  );
+}

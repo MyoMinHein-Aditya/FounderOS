@@ -1,14 +1,15 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 from database.dependencies import get_db
 from schemas.task import TaskCreate
 from utils.auth import get_current_user
+from utils.role_guard import require_founder
 from services.task_service import TaskService
 from repositories.task import TaskRepository
 
 class TaskController:
     def __init__(self):
-        self.router = APIRouter(prefix="/task", tags=["Tasks"])
+        self.router = APIRouter(prefix="/task", tags=["Tasks"], dependencies=[Depends(require_founder)])
         self.router.add_api_route("/create", self.create_task, methods=["POST"])
         self.router.add_api_route("/get_tasks/{startup_id}", self.get_tasks, methods=["GET"])
         self.router.add_api_route("/{task_id}/finish_task", self.finish_task, methods=["PATCH"])
@@ -23,7 +24,7 @@ class TaskController:
         new_task = service.create(task, current_user["user_id"])
         return {"message": "Task Created", "task_id": new_task.id}
 
-    def get_tasks(self, startup_id: int, search: str = None, status: str = None, page: int = 1, limit: int = 10, db: Session = Depends(get_db), current_user = Depends(get_current_user)):
+    def get_tasks(self, startup_id: int, search: str = None, status: str = None, page: int = Query(1, ge=1, le=100000), limit: int = Query(100, ge=1, le=100), db: Session = Depends(get_db), current_user = Depends(get_current_user)):
         service = self._get_service(db)
         return service.get_tasks_by_startup(startup_id, current_user["user_id"], search, status, page, limit)
 

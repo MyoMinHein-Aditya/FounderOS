@@ -1,7 +1,8 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 from database.dependencies import get_db
 from utils.auth import get_current_user
+from utils.role_guard import require_founder
 from schemas.note import NoteCreate, NoteUpdate
 from services.note_service import NoteService
 from agents.strategy_agent import strategy_agent
@@ -9,7 +10,7 @@ from repositories.note import NoteRepository
 
 class NotesController:
     def __init__(self):
-        self.router = APIRouter(prefix="/notes", tags=["Notes"])
+        self.router = APIRouter(prefix="/notes", tags=["Notes"], dependencies=[Depends(require_founder)])
         self.router.add_api_route("/create", self.create_note, methods=["POST"])
         self.router.add_api_route("/get_notes/{startup_id}", self.get_notes, methods=["GET"])
         self.router.add_api_route("/{note_id}/update", self.update_note, methods=["PUT"])
@@ -25,7 +26,7 @@ class NotesController:
         service = self._get_service(db)
         return service.create(current_user["user_id"], note.startup_id, note.title, note.content, note.tags)
 
-    def get_notes(self, startup_id: int, search: str = None, tag: str = None, page: int = 1, limit: int = 20, db: Session = Depends(get_db), current_user = Depends(get_current_user)):
+    def get_notes(self, startup_id: int, search: str = None, tag: str = None, page: int = Query(1, ge=1, le=100000), limit: int = Query(100, ge=1, le=100), db: Session = Depends(get_db), current_user = Depends(get_current_user)):
         service = self._get_service(db)
         return service.get_by_startup(current_user["user_id"], startup_id, search, tag, page, limit)
 
@@ -45,9 +46,7 @@ class NotesController:
 
     def summarize_note(self, note_id: int, db: Session = Depends(get_db), current_user = Depends(get_current_user)):
         service = self._get_service(db)
-        n = service.repo.get_by_id(note_id)
-        if not n or n.user_id != current_user["user_id"]:
-            raise HTTPException(status_code=404, detail="Note not found")
+        n = service.get_owned(note_id, current_user["user_id"])
         
         prompt = f"Summarize this note:\nTitle: {n.title}\nContent:\n{n.content}"
         summary = strategy_agent.analyze(prompt)

@@ -1,248 +1,342 @@
 import { useState } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import api from "../api/axios";
-import Navbar from "../components/Navbar";
+import Modal from "../components/Modal";
+import PageHeader from "../components/PageHeader";
+import Pagination from "../components/Pagination";
+import { Empty, ErrorNotice, Spinner } from "../components/States";
+import { useDebounce } from "../hooks/useDebounce";
 import { useToast } from "../context/ToastContext";
-import { X } from "lucide-react";
-import { 
-  LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer 
-} from 'recharts';
+import { getErrorMessage } from "../utils/errors";
+import { dateTime, money, safeUrl, text } from "../utils/format";
 
-const investSchema = z.object({
-    amount: z.number().min(1, "Please enter a valid investment amount.")
+const PAGE_SIZE = 12;
+const TABS = [["discover", "Discover"], ["watchlist", "Watchlist"], ["requests", "My requests"], ["market", "Market"]];
+
+const interestSchema = z.object({
+  amount: z.number({ required_error: "Enter an amount", invalid_type_error: "Enter an amount" }).positive("Enter an amount greater than zero"),
+  message: z.string().max(2000, "Message is too long")
 });
 
-function Investor() {
-    const queryClient = useQueryClient();
-    const { addToast } = useToast();
-    const [selectedFounder, setSelectedFounder] = useState(null);
-    const [investmentAmount, setInvestmentAmount] = useState(1000);
-
-    const { data: founders = [], isLoading: loading, error: queryError } = useQuery({
-        queryKey: ["investorFounders"],
-        queryFn: async () => {
-            const res = await api.get("/investor/founders");
-            return res.data.data;
-        },
-    });
-
-    const error = queryError ? "Unable to fetch startups. Are you an investor?" : null;
-
-    const investMutation = useMutation({
-        mutationFn: async ({ startupId, amount }) => {
-            await api.post("/investor/invest", { startup_id: startupId, amount });
-        },
-        onSuccess: () => {
-            addToast("Investment successfully recorded!", "success");
-            setSelectedFounder(null);
-            queryClient.invalidateQueries({ queryKey: ["investorFounders"] });
-        },
-        onError: (err) => {
-            console.error("Investment failed:", err);
-            addToast(err.response?.data?.detail || "Investment failed", "error");
-        }
-    });
-
-    const handleInvest = async (startupId) => {
-        const result = investSchema.safeParse({ amount: investmentAmount });
-        if (!result.success) {
-            addToast(result.error.errors[0].message, "error");
-            return;
-        }
-        investMutation.mutate({ startupId, amount: investmentAmount });
-    };
-
-    const openModal = (founder) => {
-        setSelectedFounder(founder);
-        setInvestmentAmount(1000);
-    };
-
-    const closeModal = () => {
-        setSelectedFounder(null);
-    };
-
-    // Generate mock historical data based on current revenue for charts
-    const generateMockData = (currentRevenue) => {
-        const baseRev = currentRevenue || 50000;
-        return [
-            { name: 'Jan', revenue: Math.round(baseRev * 0.4), profit: Math.round(baseRev * 0.1) },
-            { name: 'Feb', revenue: Math.round(baseRev * 0.5), profit: Math.round(baseRev * 0.15) },
-            { name: 'Mar', revenue: Math.round(baseRev * 0.45), profit: Math.round(baseRev * 0.12) },
-            { name: 'Apr', revenue: Math.round(baseRev * 0.6), profit: Math.round(baseRev * 0.2) },
-            { name: 'May', revenue: Math.round(baseRev * 0.8), profit: Math.round(baseRev * 0.25) },
-            { name: 'Jun', revenue: Math.round(baseRev), profit: Math.round(baseRev * 0.3) },
-        ];
-    };
-
-    return (
-        <div className="min-h-screen bg-background text-foreground flex">
-            <Navbar />
-            <main className="flex-1 min-w-0 pt-24 px-6 md:px-8 lg:px-12 max-w-7xl mx-auto w-full pb-12">
-                <header className="mb-10">
-                    <h1 className="text-3xl md:text-4xl font-extrabold tracking-tight mb-2 font-heading">
-                        Investor Dashboard
-                    </h1>
-                    <p className="text-muted-foreground text-sm md:text-base font-medium">
-                        Discover promising startups and dive deep into their financials.
-                    </p>
-                </header>
-
-                {error && (
-                    <div className="minimal-card p-6 flex flex-col items-center justify-center gap-3 mb-8 border-destructive bg-destructive/10 text-center">
-                        <span className="text-2xl" aria-hidden="true">⚠️</span>
-                        <p className="text-sm font-semibold text-destructive max-w-md">{error}</p>
-                    </div>
-                )}
-
-                {loading ? (
-                    <div className="flex justify-center p-12">
-                        <div className="w-8 h-8 border-4 border-t-white border-border rounded-full animate-spin"></div>
-                    </div>
-                ) : (
-                    <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-                        {founders.length > 0 ? founders.map(founder => (
-                            <div 
-                                key={founder.startup_id} 
-                                onClick={() => openModal(founder)}
-                                className="group relative overflow-hidden bg-card border border-border rounded-xl p-6 cursor-pointer hover:border-primary transition-all duration-300 h-32 flex items-center justify-center text-center shadow-sm hover:shadow-md"
-                            >
-                                {/* Default State (Startup Name) */}
-                                <div className="absolute inset-0 flex items-center justify-center p-4 transition-opacity duration-300 group-hover:opacity-0">
-                                    <h2 className="text-xl font-bold font-heading">{founder.startup_name}</h2>
-                                </div>
-                                
-                                {/* Hover State (Description & Founder) */}
-                                <div className="absolute inset-0 bg-primary/10 flex flex-col items-center justify-center p-4 opacity-0 transition-opacity duration-300 group-hover:opacity-100">
-                                    <p className="text-xs font-semibold text-primary mb-1">Founder: {founder.founder_name}</p>
-                                    <p className="text-xs text-foreground/80 line-clamp-3 leading-snug">
-                                        {founder.startup_description || "No description available."}
-                                    </p>
-                                </div>
-                            </div>
-                        )) : (
-                            <div className="col-span-full p-8 text-center text-muted-foreground bg-muted/30 rounded-xl border border-border">
-                                No founders with startups found.
-                            </div>
-                        )}
-                    </div>
-                )}
-
-                {/* Detailed Modal Overlay */}
-                {selectedFounder && (
-                    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-background/80 backdrop-blur-sm overflow-y-auto">
-                        <div className="bg-card border border-border rounded-2xl w-full max-w-4xl max-h-[90vh] overflow-y-auto shadow-2xl relative animate-in fade-in zoom-in-95 duration-200">
-                            
-                            <button 
-                                onClick={closeModal}
-                                className="absolute top-4 right-4 p-2 rounded-full hover:bg-muted transition-colors z-10"
-                            >
-                                <X className="w-5 h-5 text-muted-foreground" />
-                            </button>
-
-                            <div className="p-6 md:p-8">
-                                <div className="mb-8">
-                                    <h2 className="text-3xl font-extrabold font-heading mb-1">{selectedFounder.startup_name}</h2>
-                                    <p className="text-muted-foreground font-medium mb-4">Founded by {selectedFounder.founder_name}</p>
-                                    <div className="flex gap-2 text-xs mb-4">
-                                        <span className="px-2.5 py-1 bg-secondary text-secondary-foreground rounded-md font-semibold">
-                                            {selectedFounder.startup_industry || "Other"}
-                                        </span>
-                                        <span className="px-2.5 py-1 bg-secondary text-secondary-foreground rounded-md font-semibold">
-                                            {selectedFounder.startup_stage || "Early"}
-                                        </span>
-                                    </div>
-                                    <p className="text-sm leading-relaxed text-foreground/90 max-w-2xl">
-                                        {selectedFounder.startup_description}
-                                    </p>
-                                </div>
-
-                                <div className="grid grid-cols-1 md:grid-cols-2 gap-8 mb-8">
-                                    <div className="border border-border rounded-xl p-4 bg-background">
-                                        <h3 className="text-sm font-bold text-muted-foreground mb-4 text-center">6-Month Revenue Trend (Mocked)</h3>
-                                        <div className="h-48 w-full">
-                                            <ResponsiveContainer width="100%" height="100%">
-                                                <LineChart data={generateMockData(selectedFounder.revenue)}>
-                                                    <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" opacity={0.5} />
-                                                    <XAxis dataKey="name" stroke="var(--muted-foreground)" fontSize={12} tickLine={false} />
-                                                    <YAxis stroke="var(--muted-foreground)" fontSize={12} tickLine={false} tickFormatter={(value) => `₹${value/1000}k`} />
-                                                    <Tooltip 
-                                                        contentStyle={{ backgroundColor: 'var(--card)', borderColor: 'var(--border)', borderRadius: '8px' }}
-                                                        itemStyle={{ color: 'var(--foreground)' }}
-                                                    />
-                                                    <Line type="monotone" dataKey="revenue" stroke="#3b82f6" strokeWidth={3} dot={{ r: 4 }} activeDot={{ r: 6 }} />
-                                                </LineChart>
-                                            </ResponsiveContainer>
-                                        </div>
-                                    </div>
-
-                                    <div className="border border-border rounded-xl p-4 bg-background">
-                                        <h3 className="text-sm font-bold text-muted-foreground mb-4 text-center">Profit Margins (Mocked)</h3>
-                                        <div className="h-48 w-full">
-                                            <ResponsiveContainer width="100%" height="100%">
-                                                <BarChart data={generateMockData(selectedFounder.revenue)}>
-                                                    <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" opacity={0.5} />
-                                                    <XAxis dataKey="name" stroke="var(--muted-foreground)" fontSize={12} tickLine={false} />
-                                                    <YAxis stroke="var(--muted-foreground)" fontSize={12} tickLine={false} tickFormatter={(value) => `₹${value/1000}k`} />
-                                                    <Tooltip 
-                                                        contentStyle={{ backgroundColor: 'var(--card)', borderColor: 'var(--border)', borderRadius: '8px' }}
-                                                        cursor={{fill: 'var(--muted)'}}
-                                                    />
-                                                    <Bar dataKey="profit" fill="#10b981" radius={[4, 4, 0, 0]} />
-                                                </BarChart>
-                                            </ResponsiveContainer>
-                                        </div>
-                                    </div>
-                                </div>
-
-                                <div className="border-t border-border pt-8 mt-4">
-                                    <h3 className="text-lg font-bold font-heading mb-4">Make an Investment</h3>
-                                    <div className="max-w-md flex flex-col gap-4">
-                                        <div className="flex items-center justify-between mb-2">
-                                            <label className="text-sm font-semibold text-foreground">
-                                                Amount (₹)
-                                            </label>
-                                            <span className="text-lg font-bold text-primary">₹{investmentAmount.toLocaleString()}</span>
-                                        </div>
-                                        
-                                        <input 
-                                            type="range" 
-                                            min="1000" 
-                                            max="10000000" 
-                                            step="1000"
-                                            value={investmentAmount}
-                                            onChange={(e) => setInvestmentAmount(parseInt(e.target.value) || 0)}
-                                            className="w-full h-2 bg-muted rounded-lg appearance-none cursor-pointer"
-                                        />
-                                        
-                                        <div className="flex gap-2 mt-2">
-                                            <span className="inline-flex items-center px-4 rounded-md bg-muted text-muted-foreground border border-border font-semibold">
-                                                ₹
-                                            </span>
-                                            <input 
-                                                type="number"
-                                                min="0"
-                                                className="minimal-input flex-1 text-lg font-semibold"
-                                                value={investmentAmount}
-                                                onChange={(e) => setInvestmentAmount(parseInt(e.target.value) || 0)}
-                                            />
-                                        </div>
-                                        
-                                        <button 
-                                            className="btn-primary w-full mt-4 h-12 text-base shadow-lg"
-                                            onClick={() => handleInvest(selectedFounder.startup_id)}
-                                        >
-                                            Confirm Investment
-                                        </button>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                )}
-            </main>
-        </div>
-    );
+function useWatchlistToggle() {
+  const queryClient = useQueryClient();
+  const { showToast } = useToast();
+  return useMutation({
+    mutationFn: async ({ id, watchlisted }) =>
+      watchlisted ? api.delete(`/investor/watchlist/${id}`) : api.post("/investor/watchlist", { startup_id: id }),
+    onSuccess: (_, { watchlisted }) => {
+      showToast(watchlisted ? "Removed from watchlist" : "Added to watchlist", "success");
+      for (const key of ["discover", "watchlist", "startupDetail"]) queryClient.invalidateQueries({ queryKey: ["investor", key] });
+    },
+    onError: (err) => showToast(getErrorMessage(err, "Could not update the watchlist"), "error")
+  });
 }
 
-export default Investor;
+function WatchButton({ id, name, watchlisted, toggle }) {
+  return (
+    <button
+      type="button"
+      className="btn-secondary text-xs"
+      aria-label={watchlisted ? `Remove ${name} from watchlist` : `Save ${name} to watchlist`}
+      disabled={toggle.isPending && toggle.variables?.id === id}
+      onClick={() => toggle.mutate({ id, watchlisted })}
+    >
+      {watchlisted ? "Saved ✓" : "Save"}
+    </button>
+  );
+}
+
+function StartupCard({ startup, watchlisted, toggle, onOpen }) {
+  return (
+    <li className="minimal-card p-5 flex flex-col gap-3 min-w-0">
+      <div className="flex flex-wrap gap-2">
+        <span className="chip">{startup.industry || "Industry not provided"}</span>
+        <span className="chip">{startup.stage || "Stage not provided"}</span>
+      </div>
+      <h2 className="text-xl font-semibold break-words">{startup.name}</h2>
+      <p className="text-xs text-muted-foreground">Founder: {text(startup.founder_name)} · {text(startup.location)}</p>
+      <p className="text-sm line-clamp-3 break-words">{startup.description || "No description provided."}</p>
+      <dl className="grid grid-cols-2 gap-3 text-sm border-t border-border pt-3 mt-auto">
+        <div className="min-w-0"><dt className="eyebrow">Revenue</dt><dd className="break-words">{money(startup.revenue)}</dd></div>
+        <div className="min-w-0"><dt className="eyebrow">Seeking</dt><dd className="break-words">{money(startup.funding_sought)}</dd></div>
+      </dl>
+      <div className="flex gap-2">
+        <button type="button" className="btn-primary text-xs flex-1" onClick={() => onOpen(startup.id)} aria-label={`View ${startup.name}`}>View profile</button>
+        <WatchButton id={startup.id} name={startup.name} watchlisted={watchlisted} toggle={toggle} />
+      </div>
+    </li>
+  );
+}
+
+function InterestForm({ startupId }) {
+  const queryClient = useQueryClient();
+  const { showToast } = useToast();
+  const [amount, setAmount] = useState("");
+  const [message, setMessage] = useState("");
+  const [formError, setFormError] = useState("");
+
+  const send = useMutation({
+    mutationFn: async (body) => api.post("/investor/request", { startup_id: startupId, ...body }),
+    onSuccess: () => {
+      setAmount("");
+      setMessage("");
+      showToast("Interest sent to the founder", "success");
+      queryClient.invalidateQueries({ queryKey: ["investor", "requests"] });
+    },
+    onError: (err) => setFormError(getErrorMessage(err, "Could not send your request"))
+  });
+
+  function submit(e) {
+    e.preventDefault();
+    setFormError("");
+    const parsed = interestSchema.safeParse({ amount: amount === "" ? undefined : Number(amount), message: message.trim() });
+    if (!parsed.success) return setFormError(parsed.error.errors[0].message);
+    send.mutate({ amount: parsed.data.amount, message: parsed.data.message || undefined });
+  }
+
+  return (
+    <form className="border-t border-border pt-5 mt-5 flex flex-col gap-4" onSubmit={submit} noValidate>
+      <div>
+        <h3 className="text-lg font-semibold">Express interest</h3>
+        <p className="text-xs text-muted-foreground mt-1">This sends the founder your name, email, amount and message. No money is moved.</p>
+      </div>
+      <label className="field">
+        Amount (₹)
+        <input className="minimal-input" type="number" min="1" step="any" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
+      </label>
+      <label className="field">
+        Message (optional)
+        <textarea className="minimal-input min-h-24" maxLength={2000} value={message} onChange={(e) => setMessage(e.target.value)} />
+      </label>
+      {formError && <p role="alert" className="field-error">{formError}</p>}
+      <button type="submit" className="btn-accent self-start" disabled={send.isPending}>{send.isPending ? "Sending..." : "Send to founder"}</button>
+    </form>
+  );
+}
+
+function StartupDetail({ id, toggle, onClose }) {
+  const { data: s, error, refetch } = useQuery({
+    queryKey: ["investor", "startupDetail", id],
+    queryFn: async () => (await api.get(`/investor/startup/${id}`)).data
+  });
+  const website = safeUrl(s?.website);
+  const logo = safeUrl(s?.logo_url);
+
+  return (
+    <Modal title={s?.name || "Startup profile"} subtitle={s ? `Founded by ${text(s.founder_name)}` : undefined} onClose={onClose} wide>
+      {error ? <ErrorNotice error={error} onRetry={refetch} /> : !s ? <Spinner /> : (
+        <>
+          <div className="flex flex-wrap items-center gap-3 mb-4">
+            {logo && <img src={logo} alt={`${s.name} logo`} className="w-12 h-12 rounded-md object-contain border border-border" referrerPolicy="no-referrer" />}
+            <WatchButton id={s.id} name={s.name} watchlisted={!!s.is_watchlisted} toggle={toggle} />
+            {website
+              ? <a href={website} target="_blank" rel="noopener noreferrer" className="text-sm font-semibold text-accent-strong underline break-all">{website}</a>
+              : <span className="text-sm text-muted-foreground break-all">Website: {text(s.website)}</span>}
+          </div>
+          <p className="text-sm leading-relaxed mb-4 break-words">{s.description || "No description provided."}</p>
+          <dl className="grid grid-cols-2 sm:grid-cols-3 gap-4 text-sm mb-4">
+            {[
+              ["Industry", text(s.industry)], ["Stage", text(s.stage)], ["Location", text(s.location)],
+              ["Founded", text(s.founding_date)], ["Team size", text(s.team_size)], ["Customers", text(s.customers)],
+              ["Revenue", money(s.revenue)], ["Funding sought", money(s.funding_sought)], ["Estimated valuation", money(s.estimated_valuation)]
+            ].map(([label, value]) => (
+              <div key={label} className="min-w-0"><dt className="eyebrow">{label}</dt><dd className="break-words">{value}</dd></div>
+            ))}
+          </dl>
+          {[["Business model", s.business_model], ["Target market", s.target_market], ["Pitch", s.pitch]].map(([label, value]) => (
+            <div key={label} className="mb-3">
+              <p className="eyebrow">{label}</p>
+              <p className="text-sm whitespace-pre-wrap break-words">{text(value)}</p>
+            </div>
+          ))}
+          <p className="text-xs text-muted-foreground">All figures are reported by the founder and not verified by FounderOS.</p>
+          <InterestForm startupId={s.id} />
+        </>
+      )}
+    </Modal>
+  );
+}
+
+function Discover({ toggle, onOpen }) {
+  const [search, setSearch] = useState("");
+  const [industry, setIndustry] = useState("");
+  const [stage, setStage] = useState("");
+  const [sortBy, setSortBy] = useState("newest");
+  const [page, setPage] = useState(1);
+  const query = useDebounce(search.trim());
+
+  const { data: filters } = useQuery({
+    queryKey: ["investor", "filters"],
+    queryFn: async () => (await api.get("/investor/filters")).data
+  });
+
+  const { data, error, isLoading, refetch } = useQuery({
+    queryKey: ["investor", "discover", query, industry, stage, sortBy, page],
+    queryFn: async () => {
+      const params = { search: query || undefined, industry: industry || undefined, stage: stage || undefined, sort_by: sortBy, page, limit: PAGE_SIZE };
+      return (await api.get("/investor/discover", { params })).data;
+    },
+    placeholderData: keepPreviousData
+  });
+
+  const set = (setter) => (e) => { setter(e.target.value); setPage(1); };
+
+  return (
+    <>
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mb-6">
+        <label className="field">
+          Search
+          <input className="minimal-input" type="search" placeholder="Name or description" value={search} onChange={set(setSearch)} />
+        </label>
+        <label className="field">
+          Industry
+          <select className="minimal-input" value={industry} onChange={set(setIndustry)}>
+            <option value="">All industries</option>
+            {(filters?.industries || []).map((i) => <option key={i} value={i}>{i}</option>)}
+          </select>
+        </label>
+        <label className="field">
+          Stage
+          <select className="minimal-input" value={stage} onChange={set(setStage)}>
+            <option value="">All stages</option>
+            {(filters?.stages || []).map((s) => <option key={s} value={s}>{s}</option>)}
+          </select>
+        </label>
+        <label className="field">
+          Sort by
+          <select className="minimal-input" value={sortBy} onChange={set(setSortBy)}>
+            <option value="newest">Newest</option>
+            <option value="name">Name</option>
+            <option value="revenue">Revenue</option>
+          </select>
+        </label>
+      </div>
+
+      {error ? <ErrorNotice error={error} onRetry={refetch} /> : isLoading || !data ? <Spinner label="Loading startups..." /> : data.items.length === 0 ? (
+        <Empty title="No startups found">
+          <p>{query || industry || stage ? "Try different search terms or filters." : "No founder has published a startup yet."}</p>
+        </Empty>
+      ) : (
+        <>
+          <p className="text-xs text-muted-foreground mb-3" aria-live="polite">{data.total} {data.total === 1 ? "startup" : "startups"}</p>
+          <ul className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {data.items.map((s) => <StartupCard key={s.id} startup={s} watchlisted={!!s.is_watchlisted} toggle={toggle} onOpen={onOpen} />)}
+          </ul>
+          <Pagination currentPage={page} totalPages={data.total_pages} onPageChange={setPage} />
+        </>
+      )}
+    </>
+  );
+}
+
+function Watchlist({ toggle, onOpen }) {
+  const { data, error, refetch } = useQuery({
+    queryKey: ["investor", "watchlist"],
+    queryFn: async () => (await api.get("/investor/watchlist")).data
+  });
+  if (error) return <ErrorNotice error={error} onRetry={refetch} />;
+  if (!data) return <Spinner />;
+  const items = Array.isArray(data) ? data : data.items || [];
+  if (!items.length) return <Empty title="Your watchlist is empty"><p>Save startups from Discover to follow them here.</p></Empty>;
+  return (
+    <ul className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+      {items.map((s) => <StartupCard key={s.id} startup={s} watchlisted toggle={toggle} onOpen={onOpen} />)}
+    </ul>
+  );
+}
+
+function Requests() {
+  const { data, error, refetch } = useQuery({
+    queryKey: ["investor", "requests"],
+    queryFn: async () => (await api.get("/investor/requests")).data
+  });
+  if (error) return <ErrorNotice error={error} onRetry={refetch} />;
+  if (!data) return <Spinner />;
+  if (!data.length) return <Empty title="No requests yet"><p>Open a startup and express interest to see it here.</p></Empty>;
+  return (
+    <ul className="minimal-card divide-y divide-border">
+      {data.map((r) => (
+        <li key={r.id} className="p-4 flex flex-col sm:flex-row sm:justify-between gap-2 text-sm">
+          <div className="min-w-0">
+            <p className="font-semibold break-words">{r.startup_name}</p>
+            <p>{money(r.amount)}</p>
+            {r.message && <p className="text-muted-foreground break-words">{r.message}</p>}
+            <p className="text-xs text-muted-foreground">{dateTime(r.created_at)}</p>
+          </div>
+          <span className="chip capitalize self-start">{r.status}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Breakdown({ title, rows }) {
+  const max = Math.max(1, ...rows.map((r) => r.count));
+  return (
+    <section className="minimal-card p-5">
+      <h2 className="text-lg font-semibold mb-4">{title}</h2>
+      {rows.length === 0 ? <p className="text-sm text-muted-foreground">No data yet.</p> : (
+        <ul className="flex flex-col gap-3">
+          {rows.map((r) => (
+            <li key={r.name || "none"} className="text-sm">
+              <div className="flex justify-between gap-3 mb-1"><span className="break-words min-w-0">{r.name || "Not provided"}</span><span className="font-semibold">{r.count}</span></div>
+              <div className="progress-bar" aria-hidden="true"><div className="progress-fill" style={{ width: `${(r.count / max) * 100}%` }}></div></div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function Market() {
+  const { data, error, refetch } = useQuery({
+    queryKey: ["investor", "market"],
+    queryFn: async () => (await api.get("/investor/market")).data
+  });
+  if (error) return <ErrorNotice error={error} onRetry={refetch} />;
+  if (!data) return <Spinner />;
+  return (
+    <>
+      <p className="text-sm text-muted-foreground mb-4">Calculated from startups published on FounderOS. This is not wider market data.</p>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
+        <div className="minimal-card p-5"><p className="eyebrow mb-2">Published startups</p><p className="text-3xl font-heading font-semibold">{data.total_startups}</p></div>
+        <div className="minimal-card p-5"><p className="eyebrow mb-2">Total funding sought</p><p className="text-3xl font-heading font-semibold break-words">{money(data.total_funding_sought)}</p></div>
+      </div>
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <Breakdown title="By industry" rows={data.by_industry || []} />
+        <Breakdown title="By stage" rows={data.by_stage || []} />
+      </div>
+    </>
+  );
+}
+
+export default function Investor() {
+  const [tab, setTab] = useState("discover");
+  const [openId, setOpenId] = useState(null);
+  const toggle = useWatchlistToggle();
+
+  return (
+    <>
+      <PageHeader title="Investor Dashboard" description="Discover published startups, keep a watchlist and tell founders you're interested." />
+
+      <div role="tablist" aria-label="Investor sections" className="flex overflow-x-auto border-b border-border mb-6">
+        {TABS.map(([id, label]) => (
+          <button key={id} type="button" role="tab" id={`tab-${id}`} aria-selected={tab === id} aria-controls="investor-panel" className="tab" onClick={() => setTab(id)}>
+            {label}
+          </button>
+        ))}
+      </div>
+
+      <div id="investor-panel" role="tabpanel" aria-labelledby={`tab-${tab}`}>
+        {tab === "discover" && <Discover toggle={toggle} onOpen={setOpenId} />}
+        {tab === "watchlist" && <Watchlist toggle={toggle} onOpen={setOpenId} />}
+        {tab === "requests" && <Requests />}
+        {tab === "market" && <Market />}
+      </div>
+
+      {openId !== null && <StartupDetail id={openId} toggle={toggle} onClose={() => setOpenId(null)} />}
+    </>
+  );
+}

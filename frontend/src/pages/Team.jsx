@@ -2,182 +2,118 @@ import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import api from "../api/axios";
-import Navbar from "../components/Navbar";
+import PageHeader from "../components/PageHeader";
+import { ErrorNotice, Spinner } from "../components/States";
 import { useToast } from "../context/ToastContext";
+import { getErrorMessage } from "../utils/errors";
 
-const teamSchema = z.object({
-    name: z.string().min(1, "Team name is required")
-});
+const teamSchema = z.object({ name: z.string().trim().min(1, "Team name is required") });
+const inviteSchema = z.object({ email: z.string().email("Invalid email address") });
 
-const inviteSchema = z.object({
-    email: z.string().email("Invalid email address")
-});
+export default function Team() {
+  const { showToast } = useToast();
+  const queryClient = useQueryClient();
+  const [teamName, setTeamName] = useState("");
+  const [inviteEmail, setInviteEmail] = useState("");
 
-function Team() {
-    const { showToast } = useToast();
-    const queryClient = useQueryClient();
-    const [teamName, setTeamName] = useState("");
-    const [inviteEmail, setInviteEmail] = useState("");
+  const { data: team, isLoading, error, refetch } = useQuery({
+    queryKey: ["team"],
+    queryFn: async () => (await api.get("/collaboration/teams/my_team")).data || null
+  });
 
-    const { data: team } = useQuery({
-        queryKey: ["team"],
-        queryFn: async () => {
-            const res = await api.get("/collaboration/teams/my_team");
-            return res.data || null; // fallback to null if empty string
-        }
-    });
+  const { data: members = [], error: membersError } = useQuery({
+    queryKey: ["teamMembers", team?.id],
+    queryFn: async () => (await api.get(`/collaboration/teams/${team.id}/members`)).data,
+    enabled: !!team?.id
+  });
 
-    const { data: members = [] } = useQuery({
-        queryKey: ["teamMembers", team?.id],
-        queryFn: async () => {
-            if (!team?.id) return [];
-            const res = await api.get(`/collaboration/teams/${team.id}/members`);
-            return res.data;
-        },
-        enabled: !!team?.id
-    });
+  const createTeam = useMutation({
+    mutationFn: async (data) => api.post("/collaboration/teams/create", data),
+    onSuccess: () => {
+      showToast("Team created", "success");
+      queryClient.invalidateQueries({ queryKey: ["team"] });
+    },
+    onError: (err) => showToast(getErrorMessage(err, "Failed to create team"), "error")
+  });
 
-    const createTeamMutation = useMutation({
-        mutationFn: async (data) => {
-            const res = await api.post("/collaboration/teams/create", data);
-            return res.data;
-        },
-        onSuccess: () => {
-            showToast("Team created successfully!", "success");
-            queryClient.invalidateQueries({ queryKey: ["team"] });
-        },
-        onError: () => {
-            showToast("Failed to create team", "error");
-        }
-    });
+  const invite = useMutation({
+    mutationFn: async (data) => api.post(`/collaboration/teams/${team.id}/add_member`, { email: data.email, role: "Member" }),
+    onSuccess: () => {
+      showToast("Teammate added", "success");
+      setInviteEmail("");
+      queryClient.invalidateQueries({ queryKey: ["teamMembers", team.id] });
+    },
+    onError: (err) => showToast(getErrorMessage(err, "Failed to add teammate"), "error")
+  });
 
-    const inviteMemberMutation = useMutation({
-        mutationFn: async (data) => {
-            const res = await api.post(`/collaboration/teams/${team.id}/add_member`, { email: data.email, role: "Member" });
-            return res.data;
-        },
-        onSuccess: () => {
-            showToast("Teammate added successfully!", "success");
-            setInviteEmail("");
-            queryClient.invalidateQueries({ queryKey: ["teamMembers", team.id] });
-        },
-        onError: () => {
-            showToast("Failed to add teammate. Ensure they are registered.", "error");
-        }
-    });
+  const leave = useMutation({
+    mutationFn: async () => api.post(`/collaboration/teams/${team.id}/leave`),
+    onSuccess: () => {
+      showToast("You left the team", "success");
+      queryClient.setQueryData(["team"], null);
+    },
+    onError: (err) => showToast(getErrorMessage(err, "Failed to leave the team"), "error")
+  });
 
-    async function handleCreateTeam() {
-        try {
-            const data = teamSchema.parse({ name: teamName });
-            createTeamMutation.mutate(data);
-        } catch (err) {
-            if (err instanceof z.ZodError) {
-                showToast(err.errors[0].message, "warning");
-            }
-        }
-    }
+  function submit(schema, value, mutation) {
+    return (e) => {
+      e.preventDefault();
+      const parsed = schema.safeParse(value);
+      if (!parsed.success) return showToast(parsed.error.errors[0].message, "warning");
+      mutation.mutate(parsed.data);
+    };
+  }
 
-    async function handleInviteMember() {
-        try {
-            const data = inviteSchema.parse({ email: inviteEmail });
-            inviteMemberMutation.mutate(data);
-        } catch (err) {
-            if (err instanceof z.ZodError) {
-                showToast(err.errors[0].message, "warning");
-            }
-        }
-    }
+  return (
+    <>
+      <PageHeader title="Team Workspace" description="List your co-founders. Startups, goals and tasks are not shared with teammates yet." />
 
-    const isSaving = createTeamMutation.isPending || inviteMemberMutation.isPending;
+      {isLoading ? <Spinner /> : error ? <ErrorNotice error={error} onRetry={refetch} /> : !team ? (
+        <form className="minimal-card p-6 max-w-md mx-auto flex flex-col gap-4" onSubmit={submit(teamSchema, { name: teamName }, createTeam)} noValidate>
+          <h2 className="text-lg font-semibold">Create Team</h2>
+          <p className="text-sm text-muted-foreground">Create a team to keep your co-founders in one place.</p>
+          <label className="field">Team name<input className="minimal-input" value={teamName} onChange={(e) => setTeamName(e.target.value)} /></label>
+          <button type="submit" className="btn-primary w-full" disabled={createTeam.isPending}>{createTeam.isPending ? "Creating..." : "Create Team"}</button>
+        </form>
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <section className="minimal-card p-5 sm:p-6 h-fit flex flex-col gap-5 min-w-0">
+            <div>
+              <p className="eyebrow">Your team</p>
+              <h2 className="text-2xl font-semibold mt-1 break-words">{team.name}</h2>
+              <p className="text-xs text-muted-foreground">Role: {team.role}</p>
+            </div>
+            {team.role !== "Admin" && (
+              <button type="button" className="btn-outline" onClick={() => leave.mutate()} disabled={leave.isPending}>
+                {leave.isPending ? "Leaving..." : "Leave team"}
+              </button>
+            )}
+            {team.role === "Admin" && (
+              <form className="border-t border-border pt-5 flex flex-col gap-3" onSubmit={submit(inviteSchema, { email: inviteEmail }, invite)} noValidate>
+                <label className="field">Teammate email<input className="minimal-input" type="email" value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)} /></label>
+                <button type="submit" className="btn-primary w-full" disabled={invite.isPending}>{invite.isPending ? "Adding..." : "Add Member"}</button>
+              </form>
+            )}
+          </section>
 
-    return (
-        <div className="min-h-screen bg-background text-foreground flex">
-            <Navbar />
-            <main className="flex-1 min-w-0 pt-20 px-4 md:px-8 lg:px-12 max-w-7xl mx-auto w-full pb-12">
-                <header className="mb-10">
-                    <h1 className="text-3xl md:text-4xl font-extrabold tracking-tight mb-2 font-heading">
-                        Team Workspace
-                    </h1>
-                    <p className="text-muted-foreground text-sm md:text-base font-medium">
-                        Coordinate with your co-founders and manage shared workspace credentials.
-                    </p>
-                </header>
-
-                {!team ? (
-                    <div className="minimal-card p-6 md:p-8 max-w-md mx-auto flex flex-col gap-5">
-                        <h2 className="text-lg font-bold text-foreground font-heading">Create Team</h2>
-                        <p className="text-xs text-muted-foreground font-medium leading-relaxed">
-                            Form a collaborative workspace to work on venture goals and tasks in real-time.
-                        </p>
-                        <div className="flex flex-col gap-4">
-                            <input 
-                                className="minimal-input"
-                                placeholder="Team Name" 
-                                value={teamName} 
-                                onChange={(e) => setTeamName(e.target.value)}
-                            />
-                            <button 
-                                className="btn-primary w-full font-bold"
-                                onClick={handleCreateTeam}
-                                disabled={isSaving}
-                            >
-                                {isSaving ? "Creating..." : "Create Team"}
-                            </button>
-                        </div>
+          <section className="lg:col-span-2 minimal-card p-5 sm:p-6 min-w-0">
+            <h2 className="text-lg font-semibold mb-4">Teammates</h2>
+            {membersError ? <ErrorNotice error={membersError} /> : (
+              <ul className="divide-y divide-border">
+                {members.map((member) => (
+                  <li key={member.id} className="py-3 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold truncate">{member.name}</p>
+                      <p className="text-xs text-muted-foreground truncate">{member.email}</p>
                     </div>
-                ) : (
-                    <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-                        {/* Team Info & Invite Teammate */}
-                        <section className="minimal-card p-6 md:p-8 h-fit flex flex-col gap-5">
-                            <div>
-                                <span className="text-[10px] text-muted-foreground font-bold uppercase tracking-wider">Active Workspace</span>
-                                <h2 className="text-2xl font-extrabold font-heading text-foreground mt-1">{team.name}</h2>
-                                <span className="text-xs text-muted-foreground font-medium">Role: {team.role}</span>
-                            </div>
-
-                            {team.role === "Admin" && (
-                                <div className="border-t border-zinc-900 pt-5 flex flex-col gap-4">
-                                    <h3 className="text-sm font-bold text-foreground">Add Teammate</h3>
-                                    <input 
-                                        className="minimal-input"
-                                        placeholder="Teammate Email Address" 
-                                        type="email"
-                                        value={inviteEmail} 
-                                        onChange={(e) => setInviteEmail(e.target.value)}
-                                    />
-                                    <button 
-                                        className="btn-primary w-full font-bold text-xs py-2.5"
-                                        onClick={handleInviteMember}
-                                        disabled={isSaving}
-                                    >
-                                        {isSaving ? "Adding..." : "Add Member"}
-                                    </button>
-                                </div>
-                            )}
-                        </section>
-
-                        {/* Members List */}
-                        <section className="lg:col-span-2 minimal-card p-6 md:p-8">
-                            <h2 className="text-lg font-bold text-foreground font-heading mb-6">Teammates</h2>
-                            <div className="flex flex-col gap-3">
-                                {members.map(member => (
-                                    <div key={member.id} className="flex items-center justify-between p-4 bg-muted rounded-xl border border-border">
-                                        <div className="flex flex-col gap-0.5 min-w-0">
-                                            <span className="text-sm font-bold text-foreground truncate">{member.name}</span>
-                                            <span className="text-xs text-muted-foreground truncate">{member.email}</span>
-                                        </div>
-                                        <span className="text-[10px] text-foreground bg-muted border border-border px-2 py-0.5 rounded font-bold uppercase tracking-wider">
-                                            {member.role}
-                                        </span>
-                                    </div>
-                                ))}
-                            </div>
-                        </section>
-                    </div>
-                )}
-            </main>
+                    <span className="chip">{member.role}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
         </div>
-    );
+      )}
+    </>
+  );
 }
-
-export default Team;

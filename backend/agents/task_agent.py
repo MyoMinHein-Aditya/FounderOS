@@ -1,5 +1,8 @@
-from ai.llm import ask_ai
 import json
+
+from fastapi import HTTPException
+
+from ai.llm import ask_ai
 
 class TaskAgent:
     """
@@ -25,22 +28,15 @@ class TaskAgent:
         ]
         response = ask_ai(messages)
         try:
-            cleaned = response.strip()
-            if cleaned.startswith("```json"):
-                cleaned = cleaned[7:]
-            if cleaned.endswith("```"):
-                cleaned = cleaned[:-3]
-            cleaned = cleaned.strip()
-            return json.loads(cleaned)
-        except Exception:
-            # Fallback to default tasks if JSON parsing fails
-            return {
-                "tasks": [
-                    "Define target customer profile and research competitors",
-                    "Build and deploy a simplified MVP focusing on core value",
-                    "Conduct user interviews and gather initial feedback"
-                ]
-            }
+            cleaned = (response or "").strip()
+            cleaned = cleaned.removeprefix("```json").removeprefix("```").removesuffix("```").strip()
+            tasks = json.loads(cleaned)["tasks"]
+            titles = [t.strip()[:200] for t in tasks if isinstance(t, str) and t.strip()]
+        except (ValueError, KeyError, TypeError):
+            titles = []
+        if not titles:
+            raise HTTPException(status_code=502, detail="The AI response could not be turned into tasks. Please try again.")
+        return {"tasks": titles[:10]}
 
 
 task_agent = TaskAgent()

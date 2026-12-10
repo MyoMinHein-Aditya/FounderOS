@@ -1,222 +1,123 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import api from "../api/axios";
-import Navbar from "../components/Navbar";
+import PageHeader from "../components/PageHeader";
+import StartupSelect from "../components/StartupSelect";
+import { ErrorNotice, NoStartups, Spinner } from "../components/States";
+import { useStartupSelection } from "../hooks/useStartups";
 import { useToast } from "../context/ToastContext";
+import { getErrorMessage } from "../utils/errors";
 
 const leadSchema = z.object({
-    name: z.string().min(1, "Lead name is required"),
-    amount: z.number().min(0, "Amount must be a non-negative number"),
-    stage: z.string()
+  name: z.string().trim().min(1, "Lead name is required"),
+  amount: z.number().min(0, "Amount must be a non-negative number"),
+  stage: z.string()
 });
 
-function CRM() {
-    const { showToast } = useToast();
-    const queryClient = useQueryClient();
-    
-    const [selectedStartupId, setSelectedStartupId] = useState("");
-    const [name, setName] = useState("");
-    const [amount, setAmount] = useState(0);
-    const [stage, setStage] = useState("Lead");
+const STAGES = ["Lead", "Contacted", "Term Sheet", "Closed"];
+const EMPTY = { name: "", amount: "", stage: "Lead" };
 
-    const stages = ["Lead", "Contacted", "Term Sheet", "Closed"];
+export default function CRM() {
+  const { showToast } = useToast();
+  const queryClient = useQueryClient();
+  const { startups, selectedId, setSelectedId, isLoading, error: startupsError, refetch: refetchStartups } = useStartupSelection();
+  const [form, setForm] = useState(EMPTY);
 
-    const { data: startups = [] } = useQuery({
-        queryKey: ["startups"],
-        queryFn: async () => {
-            const res = await api.get("/startup/get_startups");
-            return res.data;
-        }
-    });
+  const { data: leads = [], error, refetch } = useQuery({
+    queryKey: ["leads", selectedId],
+    queryFn: async () => (await api.get(`/crm/get_leads/${selectedId}`)).data,
+    enabled: !!selectedId
+  });
 
-    useEffect(() => {
-        if (startups.length > 0 && !selectedStartupId) {
-            setSelectedStartupId(startups[0].id.toString());
-        }
-    }, [startups, selectedStartupId]);
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ["leads", selectedId] });
 
-    const { data: leads = [] } = useQuery({
-        queryKey: ["leads", selectedStartupId],
-        queryFn: async () => {
-            const res = await api.get(`/crm/get_leads/${selectedStartupId}`);
-            return res.data;
-        },
-        enabled: !!selectedStartupId
-    });
+  const addLead = useMutation({
+    mutationFn: async (data) => api.post("/crm/create", { ...data, startup_id: Number(selectedId) }),
+    onSuccess: () => {
+      showToast("Lead added", "success");
+      setForm(EMPTY);
+      refresh();
+    },
+    onError: (err) => showToast(getErrorMessage(err, "Failed to add lead"), "error")
+  });
 
-    const addLeadMutation = useMutation({
-        mutationFn: async (data) => {
-            await api.post("/crm/create", { ...data, startup_id: Number(selectedStartupId) });
-        },
-        onSuccess: () => {
-            showToast("Lead added successfully!", "success");
-            setName("");
-            setAmount(0);
-            setStage("Lead");
-            queryClient.invalidateQueries({ queryKey: ["leads", selectedStartupId] });
-        },
-        onError: () => {
-            showToast("Failed to add lead", "error");
-        }
-    });
+  const moveLead = useMutation({
+    mutationFn: async ({ id, stage }) => api.patch(`/crm/${id}/stage`, { stage }),
+    onSuccess: refresh,
+    onError: (err) => showToast(getErrorMessage(err, "Failed to update lead"), "error")
+  });
 
-    const moveLeadMutation = useMutation({
-        mutationFn: async ({ leadId, newStage }) => {
-            await api.patch(`/crm/${leadId}/stage`, { stage: newStage });
-        },
-        onSuccess: () => {
-            showToast("Lead pipeline stage updated", "success");
-            queryClient.invalidateQueries({ queryKey: ["leads", selectedStartupId] });
-        },
-        onError: () => {
-            showToast("Failed to update lead", "error");
-        }
-    });
+  const deleteLead = useMutation({
+    mutationFn: async (id) => api.delete(`/crm/${id}/delete`),
+    onSuccess: () => {
+      showToast("Lead deleted", "success");
+      refresh();
+    },
+    onError: (err) => showToast(getErrorMessage(err, "Failed to delete lead"), "error")
+  });
 
-    const deleteLeadMutation = useMutation({
-        mutationFn: async (leadId) => {
-            await api.delete(`/crm/${leadId}/delete`);
-        },
-        onSuccess: () => {
-            showToast("Lead deleted", "success");
-            queryClient.invalidateQueries({ queryKey: ["leads", selectedStartupId] });
-        },
-        onError: () => {
-            showToast("Failed to delete lead", "error");
-        }
-    });
+  function submit(e) {
+    e.preventDefault();
+    const parsed = leadSchema.safeParse({ ...form, amount: Number(form.amount) });
+    if (!parsed.success) return showToast(parsed.error.errors[0].message, "warning");
+    addLead.mutate(parsed.data);
+  }
 
-    function handleAddLead() {
-        if (!selectedStartupId) return showToast("Select a startup first", "warning");
+  const total = leads.reduce((sum, lead) => sum + (lead.amount || 0), 0);
+  const set = (key) => (e) => setForm({ ...form, [key]: e.target.value });
 
-        const parsed = leadSchema.safeParse({ name, amount: Number(amount), stage });
-        if (!parsed.success) {
-            return showToast(parsed.error.errors[0].message, "warning");
-        }
+  return (
+    <>
+      <PageHeader title="Investor CRM" description="Track fundraise rounds, pipeline stages and commitments.">
+        {startups.length > 0 && <span className="chip">Pipeline Target: ${total.toLocaleString()}</span>}
+        <StartupSelect startups={startups} value={selectedId} onChange={setSelectedId} />
+      </PageHeader>
 
-        addLeadMutation.mutate(parsed.data);
-    }
+      {startupsError ? <ErrorNotice error={startupsError} onRetry={refetchStartups} /> : isLoading ? <Spinner /> : !startups.length ? <NoStartups /> : (
+        <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
+          <section className="minimal-card p-5 h-fit">
+            <h2 className="text-lg font-semibold mb-4">Add Lead</h2>
+            <form className="flex flex-col gap-4" onSubmit={submit} noValidate>
+              <label className="field">Investor or firm<input className="minimal-input" value={form.name} onChange={set("name")} /></label>
+              <label className="field">Target amount ($)<input className="minimal-input" type="number" min="0" value={form.amount} onChange={set("amount")} /></label>
+              <label className="field">
+                Stage
+                <select className="minimal-input" value={form.stage} onChange={set("stage")}>
+                  {STAGES.map((s) => <option key={s} value={s}>{s}</option>)}
+                </select>
+              </label>
+              <button type="submit" className="btn-primary w-full" disabled={addLead.isPending}>{addLead.isPending ? "Adding..." : "Add Lead"}</button>
+            </form>
+          </section>
 
-    function handleMoveLead(leadId, newStage) {
-        moveLeadMutation.mutate({ leadId, newStage });
-    }
-
-    function handleDeleteLead(leadId) {
-        if (!window.confirm("Delete this lead?")) return;
-        deleteLeadMutation.mutate(leadId);
-    }
-
-    const totalPipeline = leads.reduce((acc, lead) => acc + lead.amount, 0);
-
-    return (
-        <div className="min-h-screen bg-background text-foreground flex">
-            <Navbar />
-            <main className="flex-1 min-w-0 pt-20 px-4 md:px-8 lg:px-12 max-w-7xl mx-auto w-full pb-12">
-                <header className="mb-10 flex flex-col md:flex-row md:items-center justify-between gap-4">
-                    <div>
-                        <h1 className="text-3xl md:text-4xl font-extrabold tracking-tight mb-2 font-heading">
-                            Investor CRM
-                        </h1>
-                        <p className="text-muted-foreground text-sm md:text-base font-medium">
-                            Track fundraise rounds, pipeline stages, and capital commitments.
-                        </p>
-                    </div>
-                    <div className="flex items-center gap-3">
-                        <span className="text-xs font-bold text-muted-foreground bg-muted px-3.5 py-2.5 rounded-xl border border-border">
-                            Pipeline Target: ${totalPipeline.toLocaleString()}
-                        </span>
-                        <select 
-                            className="minimal-input py-2 px-3 cursor-pointer text-sm"
-                            value={selectedStartupId} 
-                            onChange={(e) => setSelectedStartupId(e.target.value)}
-                        >
-                            {startups.map(s => (
-                                <option key={s.id} value={s.id} className="bg-background text-foreground">{s.name}</option>
-                            ))}
-                        </select>
-                    </div>
-                </header>
-
-                <div className="grid grid-cols-1 lg:grid-cols-4 gap-8">
-                    {/* Left form panel */}
-                    <section className="minimal-card p-6 md:p-8 h-fit flex flex-col gap-5">
-                        <h2 className="text-lg font-bold text-foreground font-heading">Add Lead</h2>
-                        <div className="flex flex-col gap-4">
-                            <input 
-                                className="minimal-input"
-                                placeholder="Investor/Firm Name" 
-                                value={name} 
-                                onChange={(e) => setName(e.target.value)}
-                            />
-                            <input 
-                                className="minimal-input"
-                                type="number" 
-                                placeholder="Target Amount ($)" 
-                                value={amount} 
-                                onChange={(e) => setAmount(Number(e.target.value))}
-                            />
-                            <select 
-                                className="minimal-input cursor-pointer"
-                                value={stage} 
-                                onChange={(e) => setStage(e.target.value)}
-                            >
-                                {stages.map(s => (
-                                    <option key={s} value={s} className="bg-background text-foreground">{s}</option>
-                                ))}
-                            </select>
-                            <button 
-                                className="btn-primary w-full font-bold mt-2"
-                                onClick={handleAddLead}
-                                disabled={addLeadMutation.isPending}
-                            >
-                                {addLeadMutation.isPending ? "Adding..." : "Add Lead"}
-                            </button>
-                        </div>
-                    </section>
-
-                    {/* Columns board */}
-                    <section className="lg:col-span-3 grid grid-cols-1 md:grid-cols-4 gap-4">
-                        {stages.map(colStage => {
-                            const stageLeads = leads.filter(l => l.stage === colStage);
-                            return (
-                                <div key={colStage} className="minimal-card p-4 flex flex-col gap-4 bg-background border border-zinc-900 rounded-2xl">
-                                    <h3 className="font-bold text-sm text-muted-foreground pb-2 border-b border-zinc-900">{colStage}</h3>
-                                    <div className="flex flex-col gap-3 min-h-[250px]">
-                                        {stageLeads.map(lead => (
-                                            <div key={lead.id} className="p-3 bg-muted rounded-xl border border-border flex flex-col gap-2">
-                                                <div>
-                                                    <p className="font-bold text-xs text-foreground">{lead.name}</p>
-                                                    <span className="text-[10px] text-muted-foreground font-semibold">${lead.amount.toLocaleString()}</span>
-                                                </div>
-                                                <div className="flex gap-1.5 mt-1 pt-1.5 border-t border-zinc-900/40">
-                                                    <select 
-                                                        className="bg-background border border-border text-muted-foreground text-[9px] rounded p-1 cursor-pointer font-bold w-full"
-                                                        value={lead.stage}
-                                                        onChange={(e) => handleMoveLead(lead.id, e.target.value)}
-                                                    >
-                                                        {stages.map(s => (
-                                                            <option key={s} value={s}>{s}</option>
-                                                        ))}
-                                                    </select>
-                                                    <button 
-                                                        className="text-[9px] font-bold text-red-400 hover:text-red-300 cursor-pointer"
-                                                        onClick={() => handleDeleteLead(lead.id)}
-                                                    >
-                                                        Delete
-                                                    </button>
-                                                </div>
-                                            </div>
-                                        ))}
-                                    </div>
-                                </div>
-                            );
-                        })}
-                    </section>
-                </div>
-            </main>
+          <div className="lg:col-span-3 min-w-0">
+            {error ? <ErrorNotice error={error} onRetry={refetch} /> : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+                {STAGES.map((column) => (
+                  <section key={column} className="minimal-card p-3 flex flex-col gap-3 min-w-0">
+                    <h3 className="font-semibold text-sm pb-2 border-b border-border">{column}</h3>
+                    <ul className="flex flex-col gap-3 sm:min-h-60">
+                      {leads.filter((l) => l.stage === column).map((lead) => (
+                        <li key={lead.id} className="p-3 bg-background rounded-lg border border-border flex flex-col gap-2">
+                          <p className="font-semibold text-sm break-words">{lead.name}</p>
+                          <p className="text-xs text-muted-foreground">${(lead.amount || 0).toLocaleString()}</p>
+                          <select aria-label={`Stage for ${lead.name}`} className="minimal-input text-xs" value={lead.stage} onChange={(e) => moveLead.mutate({ id: lead.id, stage: e.target.value })}>
+                            {STAGES.map((s) => <option key={s} value={s}>{s}</option>)}
+                          </select>
+                          <button type="button" className="btn-danger text-xs" aria-label={`Delete ${lead.name}`} onClick={() => window.confirm("Delete this lead?") && deleteLead.mutate(lead.id)}>
+                            Delete
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
-    );
+      )}
+    </>
+  );
 }
-
-export default CRM;

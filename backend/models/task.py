@@ -1,4 +1,5 @@
-from sqlalchemy import Column, Integer, String, ForeignKey
+from sqlalchemy import Column, ForeignKey, Integer, String
+
 from database.base import Base
 
 
@@ -7,5 +8,5 @@ class Task(Base):
     id = Column(Integer, primary_key=True, index=True)
     title = Column(String)
     status = Column(String, default="Pending")
-    startup_id = Column(Integer, ForeignKey("startups.id"))
-    goal_id = Column(Integer, ForeignKey("goals.id"))
+    startup_id = Column(Integer, ForeignKey("startups.id", ondelete="CASCADE"), index=True)
+    goal_id = Column(Integer, ForeignKey("goals.id", ondelete="SET NULL"), index=True)

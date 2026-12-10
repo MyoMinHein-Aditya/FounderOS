@@ -1,250 +1,99 @@
-import { useState, useEffect } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { useMutation } from "@tanstack/react-query";
 import { z } from "zod";
 import api from "../api/axios";
-import Navbar from "../components/Navbar";
+import Markdown from "../components/Markdown";
+import PageHeader from "../components/PageHeader";
+import StartupSelect from "../components/StartupSelect";
+import { Spinner } from "../components/States";
+import { useStartupSelection } from "../hooks/useStartups";
 import { useToast } from "../context/ToastContext";
+import { getErrorMessage } from "../utils/errors";
 
+const amount = (label) => z.number({ invalid_type_error: `Enter ${label}`, required_error: `Enter ${label}` }).min(0, `${label} cannot be negative`);
 const financialsSchema = z.object({
-    cash: z.number().min(0, "Cash cannot be negative"),
-    mrr: z.number().min(0, "MRR cannot be negative"),
-    burn: z.number().min(0, "Burn cannot be negative"),
-    cac: z.number().min(0, "CAC cannot be negative"),
-    ltv: z.number().min(0, "LTV cannot be negative")
+  cash: amount("Cash"),
+  mrr: amount("MRR"),
+  burn: amount("Burn"),
+  cac: amount("CAC"),
+  ltv: amount("LTV")
 });
 
-function Financials() {
-    const { showToast } = useToast();
-    const [selectedStartupId, setSelectedStartupId] = useState("");
-    
-    // Financial inputs
-    const [cash, setCash] = useState(100000);
-    const [mrr, setMrr] = useState(5000);
-    const [burn, setBurn] = useState(12000);
-    const [cac, setCac] = useState(150);
-    const [ltv, setLtv] = useState(900);
-    const [aiFeedback, setAiFeedback] = useState("");
+const FIELDS = [["cash", "Cash Balance ($)"], ["mrr", "Monthly MRR ($)"], ["burn", "Monthly Burn ($)"], ["cac", "CAC ($)"], ["ltv", "LTV ($)"]];
 
-    // Helper to format raw markdown into beautiful React elements
-    function renderMarkdown(text) {
-        if (!text) return null;
-        const lines = text.split("\n");
-        return lines.map((line, lineIndex) => {
-            const trimmed = line.trim();
-            if (trimmed.startsWith("### ")) {
-                return <h3 key={lineIndex} className="text-sm font-bold text-foreground mt-4 mb-2 font-heading">{parseInline(trimmed.substring(4))}</h3>;
-            }
-            if (trimmed.startsWith("## ")) {
-                return <h2 key={lineIndex} className="text-base font-bold text-foreground mt-5 mb-2.5 font-heading">{parseInline(trimmed.substring(3))}</h2>;
-            }
-            if (trimmed.startsWith("# ")) {
-                return <h1 key={lineIndex} className="text-lg font-extrabold text-foreground mt-6 mb-3 font-heading">{parseInline(trimmed.substring(2))}</h1>;
-            }
-            if (trimmed.startsWith("- ") || trimmed.startsWith("* ")) {
-                return (
-                    <ul key={lineIndex} className="list-disc pl-5 mb-1.5 space-y-1">
-                        <li className="text-xs md:text-sm text-muted-foreground">{parseInline(trimmed.substring(2))}</li>
-                    </ul>
-                );
-            }
-            const matchNum = trimmed.match(/^(\d+)\.\s(.*)/);
-            if (matchNum) {
-                return (
-                    <ol key={lineIndex} className="list-decimal pl-5 mb-1.5 space-y-1">
-                        <li className="text-xs md:text-sm text-muted-foreground">{parseInline(matchNum[2])}</li>
-                    </ol>
-                );
-            }
-            if (trimmed === "") {
-                return <div key={lineIndex} className="h-2"></div>;
-            }
-            return <p key={lineIndex} className="text-xs md:text-sm text-muted-foreground leading-relaxed mb-2">{parseInline(line)}</p>;
-        });
-    }
+export default function Financials() {
+  const { showToast } = useToast();
+  const { startups, selectedId, setSelectedId } = useStartupSelection();
+  // Left blank on purpose: no example figures that could be mistaken for the user's own.
+  const [form, setForm] = useState({ cash: "", mrr: "", burn: "", cac: "", ltv: "" });
+  const num = (key) => (form[key] === "" ? undefined : Number(form[key]));
 
-    function parseInline(text) {
-        if (!text) return "";
-        const parts = text.split(/\*\*([^*]+)\*\*/g);
-        return parts.map((part, index) => {
-            if (index % 2 === 1) {
-                return <strong key={index} className="font-bold text-foreground html.light:text-zinc-950">{part}</strong>;
-            }
-            return part;
-        });
-    }
+  const runway = num("cash") !== undefined && num("burn") > 0 ? (num("cash") / num("burn")).toFixed(1) : "—";
+  const ratio = num("ltv") !== undefined && num("cac") > 0 ? `${(num("ltv") / num("cac")).toFixed(1)}x` : "—";
 
-    const { data: startups = [] } = useQuery({
-        queryKey: ["startups"],
-        queryFn: async () => {
-            const res = await api.get("/startup/get_startups");
-            return res.data;
-        }
-    });
+  const analyze = useMutation({
+    mutationFn: async (metrics_data) => (await api.post(`/ai-features/analyst/${selectedId}`, { metrics_data })).data,
+    onError: (err) => showToast(getErrorMessage(err, "Failed to compile AI analysis"), "error")
+  });
 
-    useEffect(() => {
-        if (startups.length > 0 && !selectedStartupId) {
-            setSelectedStartupId(startups[0].id.toString());
-        }
-    }, [startups, selectedStartupId]);
+  function run() {
+    if (!selectedId) return showToast("Create a startup first", "warning");
+    const parsed = financialsSchema.safeParse(Object.fromEntries(FIELDS.map(([k]) => [k, num(k)])));
+    if (!parsed.success) return showToast(parsed.error.errors[0].message, "warning");
+    const { cash, mrr, burn, cac, ltv } = parsed.data;
+    analyze.mutate(`Cash: $${cash}, MRR: $${mrr}, Burn Rate: $${burn}, CAC: $${cac}, LTV: $${ltv}`);
+  }
 
-    const runway = burn > 0 ? (cash / burn).toFixed(1) : "Unlimited";
-    const ltvCacRatio = cac > 0 ? (ltv / cac).toFixed(1) : "0";
+  return (
+    <>
+      <PageHeader title="Financial Dashboard" description="Compute runway and unit economics from your own figures. Nothing here is saved.">
+        <StartupSelect startups={startups} value={selectedId} onChange={setSelectedId} />
+      </PageHeader>
 
-    const analyzeMutation = useMutation({
-        mutationFn: async (metricsText) => {
-            const res = await api.post(`/ai-features/analyst/${selectedStartupId}`, null, {
-                params: { metrics_data: metricsText }
-            });
-            return res.data;
-        },
-        onSuccess: (data) => {
-            setAiFeedback(data.analysis);
-            showToast("AI financial analysis completed!", "success");
-        },
-        onError: () => {
-            showToast("Failed to compile AI analysis", "error");
-        }
-    });
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-6">
+        <section className="minimal-card p-5 sm:p-6 flex flex-col gap-3">
+          <h2 className="text-lg font-semibold">Venture Ledger</h2>
+          {FIELDS.map(([key, label]) => (
+            <label key={key} className="field">
+              {label}
+              <input className="minimal-input" type="number" min="0" value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} />
+            </label>
+          ))}
+        </section>
 
-    function handleRunAIAnalysis() {
-        if (!selectedStartupId) return showToast("Select a startup first", "warning");
+        <section className="lg:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-6">
+          <div className="minimal-card p-6 flex flex-col justify-between gap-4">
+            <div>
+              <p className="eyebrow">Runway Projection</p>
+              <p className="text-5xl font-semibold font-heading mt-3 break-words">{runway}</p>
+              <p className="text-xs text-muted-foreground mt-2">months of cash remaining</p>
+            </div>
+            <p className="text-xs text-muted-foreground pt-4 border-t border-border">Keep runway above 12-18 months for fundraising cycles.</p>
+          </div>
+          <div className="minimal-card p-6 flex flex-col justify-between gap-4">
+            <div>
+              <p className="eyebrow">LTV to CAC Ratio</p>
+              <p className="text-5xl font-semibold font-heading mt-3 break-words">{ratio}</p>
+              <p className="text-xs text-muted-foreground mt-2">customer acquisition return</p>
+            </div>
+            <p className="text-xs text-muted-foreground pt-4 border-t border-border">Healthy startups target an LTV:CAC ratio above 3.0x.</p>
+          </div>
+        </section>
+      </div>
 
-        const parsed = financialsSchema.safeParse({ cash: Number(cash), mrr: Number(mrr), burn: Number(burn), cac: Number(cac), ltv: Number(ltv) });
-        if (!parsed.success) {
-            return showToast(parsed.error.errors[0].message, "warning");
-        }
-
-        const metricsText = `Cash: $${cash}, MRR: $${mrr}, Burn Rate: $${burn}, CAC: $${cac}, LTV: $${ltv}`;
-        analyzeMutation.mutate(metricsText);
-    }
-
-    return (
-        <div className="min-h-screen bg-background text-foreground flex">
-            <Navbar />
-            <main className="flex-1 min-w-0 pt-20 px-4 md:px-8 lg:px-12 max-w-7xl mx-auto w-full pb-12">
-                <header className="mb-10 flex flex-col md:flex-row md:items-center justify-between gap-4">
-                    <div>
-                        <h1 className="text-3xl md:text-4xl font-extrabold tracking-tight mb-2 font-heading">
-                            Financial Dashboard
-                        </h1>
-                        <p className="text-muted-foreground text-sm md:text-base font-medium">
-                            Manage runways, compute customer retention unit economics, and consult AI.
-                        </p>
-                    </div>
-                    <div>
-                        <select 
-                            className="minimal-input py-2 px-3 cursor-pointer text-sm"
-                            value={selectedStartupId} 
-                            onChange={(e) => setSelectedStartupId(e.target.value)}
-                        >
-                            {startups.map(s => (
-                                <option key={s.id} value={s.id} className="bg-background text-foreground">{s.name}</option>
-                            ))}
-                        </select>
-                    </div>
-                </header>
-
-                <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 mb-10">
-                    {/* Metrics inputs */}
-                    <section className="minimal-card p-6 md:p-8 flex flex-col gap-4">
-                        <h2 className="text-lg font-bold text-foreground font-heading">Venture Ledger</h2>
-                        <div className="flex flex-col gap-3">
-                            <label className="text-xs text-muted-foreground font-semibold">Cash Balance ($)</label>
-                            <input 
-                                className="minimal-input"
-                                type="number" 
-                                value={cash} 
-                                onChange={(e) => setCash(Number(e.target.value))}
-                            />
-                            
-                            <label className="text-xs text-muted-foreground font-semibold">Monthly MRR ($)</label>
-                            <input 
-                                className="minimal-input"
-                                type="number" 
-                                value={mrr} 
-                                onChange={(e) => setMrr(Number(e.target.value))}
-                            />
-                            
-                            <label className="text-xs text-muted-foreground font-semibold">Monthly Burn ($)</label>
-                            <input 
-                                className="minimal-input"
-                                type="number" 
-                                value={burn} 
-                                onChange={(e) => setBurn(Number(e.target.value))}
-                            />
-                            
-                            <label className="text-xs text-muted-foreground font-semibold">CAC ($)</label>
-                            <input 
-                                className="minimal-input"
-                                type="number" 
-                                value={cac} 
-                                onChange={(e) => setCac(Number(e.target.value))}
-                            />
-                            
-                            <label className="text-xs text-muted-foreground font-semibold">LTV ($)</label>
-                            <input 
-                                className="minimal-input"
-                                type="number" 
-                                value={ltv} 
-                                onChange={(e) => setLtv(Number(e.target.value))}
-                            />
-                        </div>
-                    </section>
-
-                    {/* Output indicators */}
-                    <section className="lg:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-8">
-                        <div className="minimal-card p-6 md:p-8 flex flex-col justify-between">
-                            <div>
-                                <span className="text-[10px] text-muted-foreground font-bold uppercase tracking-wider">Runway Projection</span>
-                                <h3 className="text-5xl font-extrabold text-foreground mt-4 font-heading">{runway}</h3>
-                                <p className="text-xs text-muted-foreground font-medium mt-2">months of cash remaining</p>
-                            </div>
-                            <div className="text-xs text-muted-foreground font-medium leading-relaxed pt-4 border-t border-zinc-900 mt-4">
-                                Keep runway above 12-18 months for fundraising cycles.
-                            </div>
-                        </div>
-
-                        <div className="minimal-card p-6 md:p-8 flex flex-col justify-between">
-                            <div>
-                                <span className="text-[10px] text-muted-foreground font-bold uppercase tracking-wider">LTV to CAC Ratio</span>
-                                <h3 className="text-5xl font-extrabold text-foreground mt-4 font-heading">{ltvCacRatio}x</h3>
-                                <p className="text-xs text-muted-foreground font-medium mt-2">customer acquisition return</p>
-                            </div>
-                            <div className="text-xs text-muted-foreground font-medium leading-relaxed pt-4 border-t border-zinc-900 mt-4">
-                                Healthy startups target an LTV:CAC ratio exceeding 3.0x.
-                            </div>
-                        </div>
-                    </section>
-                </div>
-
-                {/* AI Analyst Feedback */}
-                <div className="minimal-card p-6 md:p-8">
-                    <div className="flex justify-between items-center gap-4 mb-6">
-                        <h2 className="text-lg font-bold text-foreground font-heading">AI Financial Analysis</h2>
-                        <button 
-                            className="btn-primary py-2 px-5 text-xs"
-                            onClick={handleRunAIAnalysis}
-                            disabled={analyzeMutation.isPending}
-                        >
-                            {analyzeMutation.isPending ? "Analyzing..." : "Generate report"}
-                        </button>
-                    </div>
-                    <div className="bg-muted p-5 rounded-xl border border-border text-sm leading-relaxed text-muted-foreground font-mono">
-                        {analyzeMutation.isPending ? (
-                            <div className="flex flex-col items-center justify-center py-6 text-muted-foreground">
-                                <div className="w-8 h-8 border-4 border-t-white border-border rounded-full animate-spin mb-2"></div>
-                                <p className="animate-pulse text-xs">Computing MRR & cash projections...</p>
-                            </div>
-                        ) : aiFeedback ? (
-                            <div className="leading-relaxed">{renderMarkdown(aiFeedback)}</div>
-                        ) : (
-                            <p className="text-muted-foreground text-xs text-center py-6">Request a dynamic AI Runway and CAC audit report.</p>
-                        )}
-                    </div>
-                </div>
-            </main>
+      <section className="minimal-card p-5 sm:p-6">
+        <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3 mb-4">
+          <h2 className="text-lg font-semibold">AI Financial Analysis</h2>
+          <button type="button" className="btn-primary" onClick={run} disabled={analyze.isPending}>
+            {analyze.isPending ? "Analyzing..." : "Generate report"}
+          </button>
         </div>
-    );
+        <div className="bg-muted p-5 rounded-lg">
+          {analyze.isPending ? <Spinner label="Analyzing your figures..." /> : analyze.data ? <Markdown text={analyze.data.analysis} /> : (
+            <p className="text-muted-foreground text-sm text-center py-4">Request an AI report on your runway and unit economics.</p>
+          )}
+        </div>
+      </section>
+    </>
+  );
 }
-
-export default Financials;

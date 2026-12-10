@@ -54,14 +54,14 @@ graph TD
 - **ORM & Database**: [SQLAlchemy](https://www.sqlalchemy.org/), PostgreSQL
 - **Validation**: Pydantic v2 (Strict Typing), Pydantic Settings
 - **Testing**: PyTest
-- **Security**: JWT (Jose), Passlib (Bcrypt), Custom Rate Limiting
+- **Security**: JWT (python-jose), bcrypt, in-memory rate limiting
 
 ### Frontend
-- **Core**: React 18, [Vite](https://vitejs.dev/)
+- **Core**: React 19, React Router 7, [Vite](https://vitejs.dev/) 8
 - **State & Caching**: TanStack Query (React Query)
 - **Validation**: Zod
 - **Testing**: Vitest, Playwright (E2E)
-- **Styling**: Vanilla CSS with custom glassmorphism design variables
+- **Styling**: Tailwind CSS 4 with semantic design tokens
 
 ---
 
@@ -109,67 +109,71 @@ FounderOS/
 ## 🚀 Setup & Installation
 
 ### Prerequisites
-- Python 3.11+
-- Node.js 20+
-- PostgreSQL
+- Python 3.11 or 3.12 (the pinned backend versions target these)
+- Node.js 22.12+ (or 20.19+)
+- PostgreSQL for deployments; SQLite works for local development
 
-### Backend Setup
-1. Navigate to the backend directory:
-   ```bash
-   cd backend
-   ```
-2. Create and activate a Python virtual environment:
-   ```bash
-   python -m venv venv
-   # On Windows:
-   .\venv\Scripts\activate
-   # On macOS/Linux:
-   source venv/bin/activate
-   ```
-3. Install the dependencies:
-   ```bash
-   pip install -r requirements.txt
-   ```
-4. Create a `.env` file in the `backend/` directory:
-   ```env
-   DATABASE_URL=postgresql://<username>:<password>@localhost:5432/founderos
-   ENVIRONMENT=dev
-   SECRET_KEY=your_super_secret_key
-   GROQ_API_KEY=your-api-key-here
-   ```
-5. Run the tests to ensure the environment is healthy:
-   ```bash
-   pytest
-   ```
-6. Start the FastAPI development server:
-   ```bash
-   uvicorn app:app --reload
-   ```
+### Backend
+```bash
+cd backend
+python -m venv .venv
+# Windows: .\.venv\Scripts\activate    macOS/Linux: source .venv/bin/activate
+pip install -r requirements-dev.txt
+cp .env.example .env        # then fill in the values
+python scripts/migrate.py   # create or update the database schema
+uvicorn app:app --reload
+```
 
-### Frontend Setup
-1. Navigate to the frontend directory:
-   ```bash
-   cd frontend
-   ```
-2. Install npm dependencies:
-   ```bash
-   npm install
-   ```
-3. Run the unit tests:
-   ```bash
-   npm test
-   ```
-4. Run the frontend development server:
-   ```bash
-   npm run dev
-   ```
-5. Open your browser and navigate to `http://localhost:5173`.
+Run `python scripts/migrate.py` before each deployment, against the target database,
+before the new code starts serving traffic. Back up a production database first.
 
-### E2E Testing
-To run the Playwright E2E tests:
+| Variable | Purpose |
+|----------|---------|
+| `DATABASE_URL` | SQLite or PostgreSQL connection URL |
+| `JWT_SECRET_KEY` | Required. Token signing key; use a long random value |
+| `GROQ_API_KEY` | AI features |
+| `ENVIRONMENT` | Use `production` when deployed (`dev` enables local request tracing) |
+| `FRONTEND_ORIGINS` | Comma-separated browser origins allowed by CORS |
+
+### Frontend
 ```bash
 cd frontend
-npx playwright test
+npm ci
+cp .env.example .env.local
+npm run dev                 # http://localhost:5173
+```
+
+| Variable | Purpose |
+|----------|---------|
+| `VITE_API_URL` | Backend base URL |
+| `VITE_WS_URL` | WebSocket URL (`wss://` in production) |
+
+`VITE_*` values are compiled into the public bundle, so never put secrets in them.
+
+In development, `Ctrl+Shift+B` opens the architecture overlay. It is not part of production builds.
+
+## 👥 Roles
+
+Each account has one role, chosen at registration.
+
+- **Founder**: manages their own startups, goals, tasks, notes, documents, calendar, CRM and team.
+- **Investor**: discovers startup listings and market information.
+
+## ✅ Tests
+
+```bash
+cd backend && pytest
+cd frontend && npm run lint && npm test -- --run && npm run build
+cd frontend && npx playwright test   # E2E; first run: npx playwright install
+```
+
+CI runs the backend tests and the frontend lint, unit tests and build. Playwright runs locally only.
+
+## 🐳 Docker
+
+```bash
+cd backend
+docker compose up --build   # reads DATABASE_URL, JWT_SECRET_KEY and others from .env
 ```
 
 ---

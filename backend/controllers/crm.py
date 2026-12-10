@@ -2,13 +2,14 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 from database.dependencies import get_db
 from utils.auth import get_current_user
+from utils.role_guard import require_founder
 from schemas.crm import LeadCreate, LeadStageUpdate
 from services.crm_service import CRMService
 from repositories.crm import CRMRepository
 
 class CRMController:
     def __init__(self):
-        self.router = APIRouter(prefix="/crm", tags=["CRM"])
+        self.router = APIRouter(prefix="/crm", tags=["CRM"], dependencies=[Depends(require_founder)])
         self.router.add_api_route("/create", self.create_lead, methods=["POST"])
         self.router.add_api_route("/get_leads/{startup_id}", self.get_leads, methods=["GET"])
         self.router.add_api_route("/{lead_id}/stage", self.update_stage, methods=["PATCH"])

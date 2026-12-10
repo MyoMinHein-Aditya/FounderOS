@@ -1,25 +1,32 @@
 # Python
 __pycache__/
 *.py[cod]
-*$py.class
 .venv/
 venv/
 ENV/
 env/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+.pytest_cache/
+
+# Secrets and local data
 .env
+.env.*
+!.env.example
+*.db
+*.sqlite
+*.sqlite3
 
 # Node
 node_modules/
 dist/
 dist-ssr/
 *.local
+test-results/
+playwright-report/
 
 # OS
 .DS_Store
 Thumbs.db
-
-.coverage
-coverage.xml
-htmlcov/
-.pytest_cache/
-test.db

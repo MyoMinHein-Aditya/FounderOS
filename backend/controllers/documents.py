@@ -2,13 +2,14 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 from database.dependencies import get_db
 from utils.auth import get_current_user
+from utils.role_guard import require_founder
 from schemas.document import DocumentSave
 from services.document_service import DocumentService
 from repositories.document import DocumentRepository
 
 class DocumentsController:
     def __init__(self):
-        self.router = APIRouter(prefix="/documents", tags=["Documents"])
+        self.router = APIRouter(prefix="/documents", tags=["Documents"], dependencies=[Depends(require_founder)])
         self.router.add_api_route("/save", self.save_document, methods=["POST"])
         self.router.add_api_route("/get_document/{startup_id}/{type}", self.get_document, methods=["GET"])
 

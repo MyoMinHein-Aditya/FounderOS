@@ -5,7 +5,8 @@ import time
 
 import requests
 
-from fastapi import FastAPI, Depends, Request, HTTPException
+from fastapi import FastAPI, Request, HTTPException
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError
@@ -14,8 +15,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from config import get_settings
-from database.db import engine, SessionLocal
-from database.base import Base
+from database.db import SessionLocal
 
 # Models
 import models.users
@@ -31,6 +31,10 @@ import models.team_member
 import models.comment
 import models.crm
 import models.audit_log
+import models.ai_message
+import models.investment
+import models.investment_request
+import models.watchlist
 
 # Controllers
 from controllers.auth import router as auth_router
@@ -66,14 +70,6 @@ settings = get_settings()
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-FRONTEND_URL = "https://founder-os-frontend-kappa.vercel.app"
-
-if settings.ENVIRONMENT == "dev":
-    origins = ["*"]
-else:
-    origins = [FRONTEND_URL]
-
-
 # --------------------------------------------------
 # FASTAPI APPLICATION
 # --------------------------------------------------
@@ -81,9 +77,11 @@ else:
 app = FastAPI(
     title="FounderOS API",
     description="FounderOS Backend API",
-    version="1.0.0",
-    dependencies=[Depends(rate_limit_middleware)]
+    version="1.0.0"
 )
+
+# Registered first so CORS (added last, outermost) also covers 429 responses.
+app.middleware("http")(rate_limit_middleware)
 
 
 # --------------------------------------------------
@@ -105,7 +103,8 @@ async def brain_trace_middleware(request: Request, call_next):
         duration = (time.time() - start_time) * 1000
 
         try:
-            requests.post(
+            await run_in_threadpool(
+                requests.post,
                 "http://localhost:5173/__brain_webhook",
                 json={
                     "traceId": trace_id,
@@ -149,8 +148,7 @@ def db_test():
 
         return {
             "status": "success",
-            "message": "Database connection successful!",
-            "dialect": engine.dialect.name
+            "message": "Database connection successful!"
         }
 
     except SQLAlchemyError:
@@ -213,10 +211,13 @@ async def validation_exception_handler(
     request: Request,
     exc: RequestValidationError
 ):
+    # Only location and message: never echo submitted values (passwords) back.
+    errors = [{k: e[k] for k in ("loc", "msg", "type") if k in e} for e in exc.errors()]
+
     return JSONResponse(
         status_code=422,
         content={
-            "detail": exc.errors(),
+            "detail": errors,
             "type": "ValidationError"
         }
     )
@@ -228,7 +229,7 @@ async def validation_exception_handler(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=origins,
+    allow_origins=settings.cors_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"]

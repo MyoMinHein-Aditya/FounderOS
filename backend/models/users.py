@@ -1,5 +1,7 @@
-from sqlalchemy import Column, Integer, String
+from sqlalchemy import Column, Integer, String, text
+
 from database.base import Base
+
 
 class User(Base):
     __tablename__ = "users"
@@ -7,5 +9,5 @@ class User(Base):
     name = Column(String, nullable=False)
     email = Column(String, unique=True, nullable=False)
     password = Column(String, nullable=False)
-    role = Column(String, default="founder")
-    current_workspace_id = Column(Integer, nullable=True)
+    role = Column(String, default="founder", server_default=text("'founder'"))
+    current_workspace_id = Column(Integer, nullable=True)

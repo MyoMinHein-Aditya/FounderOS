@@ -1,118 +1,90 @@
 import { test, expect } from '@playwright/test';
 
-test.describe('FounderOS E2E Critical Flows', () => {
+// The API is mocked, so these flows need only the frontend dev server.
+const API = 'http://localhost:8000';
+const cors = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Trace-Id'
+};
+
+const founder = { id: 1, name: 'Fay Founder', email: 'founder@example.test', role: 'founder' };
+const investor = { id: 2, name: 'Ivy Investor', email: 'investor@example.test', role: 'investor' };
+
+async function mockApi(page, routes) {
+  const posted = [];
+  await page.route(`${API}/**`, async (route) => {
+    const request = route.request();
+    if (request.method() === 'OPTIONS') return route.fulfill({ status: 200, headers: cors });
+    const key = `${request.method()} ${new URL(request.url()).pathname}`;
+    if (request.method() !== 'GET') posted.push({ key, body: request.postDataJSON() });
+    const body = key in routes ? routes[key] : [];
+    return route.fulfill({ status: 200, headers: cors, contentType: 'application/json', body: JSON.stringify(body) });
+  });
+  return posted;
+}
+
+const signedIn = (page) => page.addInitScript(() => localStorage.setItem('token', 'e2e-token'));
+
+test.describe('FounderOS critical flows', () => {
   test.use({ serviceWorkers: 'block' });
 
-  test('User Login Flow', async ({ page }) => {
-    page.on('request', req => console.log('>> REQUEST:', req.method(), req.url()));
-    page.on('response', res => console.log('<< RESPONSE:', res.status(), res.url()));
-    page.on('console', msg => console.log('BROWSER CONSOLE:', msg.text()));
-    page.on('dialog', dialog => {
-      console.log('DIALOG:', dialog.message());
-      dialog.accept();
-    });
-    const corsHeaders = {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Trace-Id'
-    };
-
-    const handleMock = (body) => (route) => {
-      if (route.request().method() === 'OPTIONS') {
-        route.fulfill({ status: 200, headers: corsHeaders });
-        return;
+  test('founder signs in and lands on the dashboard', async ({ page }) => {
+    await mockApi(page, {
+      'POST /auth/login': { access_token: 'e2e-token' },
+      'GET /auth/me': founder,
+      'GET /dashboard/get_stats': {
+        total_startups: 1, total_goals: 0, completed_goals: 0, total_tasks: 0, completed_tasks: 0,
+        recent_stuff: [], todos: [], pending_goals_list: [], events_list: []
       }
-      route.fulfill({
-        status: 200,
-        headers: corsHeaders,
-        contentType: 'application/json',
-        body: JSON.stringify(body)
-      });
-    };
-
-    // Mock the login API
-    await page.route('**/auth/login', handleMock({ access_token: 'fake-jwt-token' }));
-
-    // Mock the auth me API (to pass AuthCheck)
-    await page.route('**/auth/me', handleMock({ id: 1, email: 'test@example.com' }));
-
-    // Mock dashboard metrics
-    await page.route('**/dashboard/metrics', route => {
-      route.fulfill({
-        status: 200,
-        headers: corsHeaders,
-        contentType: 'application/json',
-        body: JSON.stringify({ tasks_completed: 10, tasks_pending: 5 })
-      });
     });
-
     await page.goto('/');
-
-    // Assuming the login page has email and password inputs
-    const emailInput = page.locator('input[type="email"]');
-    const passwordInput = page.locator('input[type="password"]');
-    
-    // Wait for the inputs to be visible
-    await expect(emailInput).toBeVisible({ timeout: 10000 });
-    
-    await emailInput.fill('test@example.com');
-    await passwordInput.fill('password123');
-
-    // Click the login button
-    await page.getByRole('button', { name: /sign in/i }).click();
-
-    // Verify navigation to dashboard
-    await expect(page).toHaveURL(/.*dashboard/);
+    await page.getByLabel('Email').fill('founder@example.test');
+    await page.getByLabel('Password').fill('e2e-password');
+    await page.getByRole('button', { name: 'Sign In' }).click();
+    await expect(page).toHaveURL(/\/dashboard$/);
+    await expect(page.getByRole('heading', { name: 'Hey Fay Founder' })).toBeVisible();
   });
 
-  test('Workspace / Goal Creation Flow', async ({ page }) => {
-    // Setup initial auth state by setting localStorage
-    await page.addInitScript(() => {
-      localStorage.setItem('token', 'fake-jwt-token');
+  test('founder creates a goal for a startup', async ({ page }) => {
+    await signedIn(page);
+    const posted = await mockApi(page, {
+      'GET /auth/me': founder,
+      'GET /startup/get_startups': [{ id: 4, name: 'Alpha' }, { id: 9, name: 'Beta' }],
+      'POST /goal/create': { id: 1 }
     });
-
-    const corsHeaders = {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Trace-Id'
-    };
-
-    const handleMock = (body) => (route) => {
-      if (route.request().method() === 'OPTIONS') {
-        route.fulfill({ status: 200, headers: corsHeaders });
-        return;
-      }
-      route.fulfill({
-        status: 200,
-        headers: corsHeaders,
-        contentType: 'application/json',
-        body: JSON.stringify(body)
-      });
-    };
-
-    // Mock auth me
-    await page.route('**/auth/me', handleMock({ id: 1, email: 'test@example.com' }));
-
-    // Mock get goals
-    await page.route('**/goal/get_my_goals*', handleMock([]));
-
-    // Mock create goal
-    await page.route('**/goal/create', handleMock({ message: 'Goal Created', goal_id: 1 }));
-
     await page.goto('/goal');
-
-    // We expect some input or button to add goal
-    const addButton = page.getByRole('button', { name: /create|add/i });
-    if(await addButton.isVisible()) {
-      await addButton.click();
-    }
-    
-    const titleInput = page.locator('input[name="title"]');
-    if (await titleInput.isVisible()) {
-      await titleInput.fill('New E2E Goal');
-      const submit = page.getByRole('button', { name: /save|submit/i });
-      await submit.click();
-    }
+    await page.getByLabel('Startup', { exact: true }).selectOption('9');
+    await page.getByLabel('Title').fill('Ship v1');
+    await page.getByLabel('Description').fill('First release');
+    await page.getByRole('button', { name: 'Create Goal' }).click();
+    await expect(page.getByText('Goal created')).toBeVisible();
+    expect(posted).toContainEqual({ key: 'POST /goal/create', body: { title: 'Ship v1', description: 'First release', startup_id: 9 } });
   });
 
+  test('investor is kept out of founder pages and sees listings', async ({ page }) => {
+    await signedIn(page);
+    await mockApi(page, {
+      'GET /auth/me': investor,
+      'GET /investor/filters': { industries: [], stages: [] },
+      'GET /investor/discover': {
+        items: [{ id: 3, name: 'Gamma', revenue: null, funding_sought: null, is_watchlisted: false }],
+        total: 1, page: 1, limit: 12, total_pages: 1
+      }
+    });
+    await page.goto('/dashboard');
+    await expect(page).toHaveURL(/\/investor$/);
+    await expect(page.getByRole('heading', { name: 'Gamma' })).toBeVisible();
+  });
+
+  test('no horizontal scroll on a narrow screen', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 740 });
+    await signedIn(page);
+    await mockApi(page, { 'GET /auth/me': founder, 'GET /startup/get_startups': [{ id: 4, name: 'Alpha' }] });
+    for (const path of ['/goal', '/startup', '/crm', '/ai']) {
+      await page.goto(path);
+      await expect(page.locator('h1')).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+    }
+  });
 });

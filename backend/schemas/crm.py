@@ -1,10 +1,18 @@
+from typing import Literal
+
 from pydantic import BaseModel
 
+from schemas.common import Id, Money, Name
+
+LeadStage = Literal["Lead", "Contacted", "Term Sheet", "Closed"]
+
+
 class LeadCreate(BaseModel):
-    startup_id: int
-    name: str
-    stage: str = "Lead"
-    amount: float = 0.0
+    startup_id: Id
+    name: Name
+    stage: LeadStage = "Lead"
+    amount: Money = 0.0
+
 
 class LeadStageUpdate(BaseModel):
-    stage: str
+    stage: LeadStage

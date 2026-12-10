@@ -1,6 +1,9 @@
 from pydantic import BaseModel
 
+from schemas.common import Id, Name
+
+
 class TaskCreate(BaseModel):
-    title:str
-    startup_id:int
-    goal_id:int
+    title: Name
+    startup_id: Id
+    goal_id: Id
