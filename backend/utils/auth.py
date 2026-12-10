@@ -1,14 +1,25 @@
+from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from fastapi import HTTPException, Depends
-from jose import jwt
-from utils.jwt_handler import (SECRET_KEY, ALGORITHM)
+from jose import JWTError, jwt
 
-security = HTTPBearer()
+from utils.jwt_handler import ALGORITHM, SECRET_KEY
 
-def get_current_user(credentials:HTTPAuthorizationCredentials = Depends(security)):
-    token = credentials.credentials
+security = HTTPBearer(auto_error=True)
+
+
+def get_current_user(
+    credentials: HTTPAuthorizationCredentials = Depends(security),
+) -> dict:
+    """Validate the bearer token and return its claims."""
     try:
-        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+        payload = jwt.decode(credentials.credentials, SECRET_KEY, algorithms=[ALGORITHM])
+        user_id = payload.get("user_id")
+        if not user_id:
+            raise ValueError("Token is missing user identity")
         return payload
-    except:
-        raise HTTPException(status_code=401, detail="Invalid Token")
+    except (JWTError, ValueError, TypeError):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired token",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
